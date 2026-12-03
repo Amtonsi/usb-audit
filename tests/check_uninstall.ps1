@@ -155,6 +155,20 @@ try {
     $script:raceAtMarker=$false
     & $main | Out-Null
     Check (![IO.Directory]::Exists($app)) 'повторное удаление после поздней ошибки'
+    # При обрыве первой установки 1.2.2 могла остаться только начальная метка format.
+    [void][IO.Directory]::CreateDirectory($app)
+    [IO.File]::WriteAllText((Join-Path $app 'setup.lock'),'')
+    foreach ($invalid in @(@{format='local-usb-audit-v1';taskSid='S-1-0-0'},@{format='local-usb-audit-v1';taskSid=$null},@{format='local-usb-audit-v1';other=$true})) {
+        [IO.File]::WriteAllText($marker,($invalid | ConvertTo-Json))
+        $rejected=$false
+        try {& $main | Out-Null} catch {$rejected=$true}
+        Check ($rejected -and [IO.File]::Exists($marker)) 'отказ для повреждённой конфигурации'
+    }
+    [IO.File]::WriteAllText($marker,'{"format":"local-usb-audit-v1"}')
+    & $main -WhatIf | Out-Null
+    Check ([IO.File]::Exists($marker)) 'предварительный просмотр прерванной установки'
+    & $main | Out-Null
+    Check (![IO.Directory]::Exists($app)) 'удаление прерванной первой установки'
     Check ((Get-FileHash -LiteralPath $sentinel).Hash -eq $digest) 'сохранность журнала'
     Write-Output 'Проверены предварительный просмотр, ACL, откат заданий, обе формы сеанса ETW, повторное удаление и сохранность истории.'
 } finally {

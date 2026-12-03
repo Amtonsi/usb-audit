@@ -81,6 +81,39 @@ foreach ($case in 'overwrite','late','duplicate','both','ambiguous','wrongPid','
     } elseif ($pairs.Length) {throw "False Security write pairing: $case"}
 }
 Write-Output 'Named audited writes: overwrite, delayed delivery, read history, provenance, gaps, duplicates and ambiguity passed.'
+# Одна запись большого файла продолжается несколько окон. Security может
+# доставить её начало после последних блоков ETW или после выдачи результата.
+$failures=@()
+foreach ($case in 'single','ambiguousPending','ambiguousDrained') {
+    $m=New-Matcher
+    $t=[datetime]::UtcNow.Ticks
+    $from="$pc\A\long.bin"; $to="$usb\long.bin"
+    Open-File $m 1 $from
+    Open-File $m 2 $to
+    Read-File $m 1
+    foreach ($offset in 1,7,13) { $m.OnFile(16,100,$t+$offset*$second,2,0,$null,8192) }
+    if ($case -ne 'single') {
+        Open-File $m 3 "$pc\B\long.bin"
+        $m.OnFile(15,100,$t+12*$second,3,0,$null,8192)
+    }
+    if ($case -eq 'ambiguousDrained' -and $m.Drain($t+24*$second).Length) { throw 'Premature ambiguous pair' }
+    $m.RecordAuditedUsbWrite($to,100,$t+$second,4188)
+    $pairs=$m.Drain($t+26*$second)
+    if ($case -eq 'single') {
+        if ($pairs.Length -ne 1 -or !$pairs[0].HasKernelWrite -or $pairs[0].SecurityWriteId -ne 4188 -or
+            $pairs[0].SourceNt -cne $from) { $failures+="single: expected one combined pair, got $($pairs.Length)" }
+    } elseif ($pairs.Length) { $failures+="$case returned a source for an ambiguous write" }
+    if ($case -eq 'ambiguousDrained') {
+        $next="$pc\C\long.bin"
+        Open-File $m 4 $next
+        $m.OnFile(15,100,$t+29*$second,4,0,$null,8192)
+        $m.OnFile(16,100,$t+30*$second,2,0,$null,8192)
+        $pairs=$m.Drain($t+42*$second)
+        if ($pairs.Length -ne 1 -or $pairs[0].SourceNt -cne $next) { throw 'Later independent write was suppressed' }
+    }
+}
+if ($failures.Count) { throw ($failures -join '. ') }
+Write-Output 'Long writes: delayed Security evidence merged, ambiguous sources suppressed before and after drain.'
 # При заполнении лимита имён запись и её подтверждённый источник должны
 # пережить посторонний поток. Дополнительные чтения идут от отдельного PID.
 $m=New-Matcher

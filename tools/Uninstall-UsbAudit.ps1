@@ -365,9 +365,14 @@ $markerText = [IO.File]::ReadAllText($marker)
 $config = $markerText | ConvertFrom-Json
 $sidOutput = & (Join-Path ([Environment]::SystemDirectory) 'schtasks.exe') /showsid /tn "\$collector"
 if ($LASTEXITCODE -ne 0 -or ($sidOutput -join ' ') -notmatch '(S-1-5-87-(?:\d+-){4}\d+)' -or
-    $Matches[1] -ne $config.taskSid -or $config.format -cne 'local-usb-audit-v1') {
+    $config.format -cne 'local-usb-audit-v1') {
     throw 'Метка установки или SID сборщика не соответствует USB-Audit.'
 }
+$collectorSid=$Matches[1]
+# Единственная старая форма без SID — начальная метка из одного поля format.
+# После проверки владельца и ACL каталога и метки остальные проверки действуют как обычно.
+$legacyStart=@($config.PSObject.Properties).Count -eq 1 -and $config.PSObject.Properties.Name -ccontains 'format'
+if (!$legacyStart -and $config.taskSid -ne $collectorSid) {throw 'SID в метке установки не соответствует заданию USB-Audit.'}
 $files = @(Get-ChildItem -LiteralPath $app -Force)
 foreach ($file in $files) {
     if ($file.PSIsContainer -or $file.Name -notin $allowedFiles -or $file.DirectoryName -ine $app) {
@@ -458,7 +463,7 @@ try {
     $unregistering = $true
     foreach ($task in $tasks) { Unregister-ScheduledTask -InputObject $task -Confirm:$false }
     Restore-DestinationAudit $folders $true
-    Remove-CollectorReadGrant $config.taskSid
+    Remove-CollectorReadGrant $collectorSid
     if (@(Get-AppTasks).Count) { throw 'В Планировщике остались задания USB-Audit.' }
     foreach ($file in $files) {
         if ($file.Name -in 'setup.lock','installation.json') { continue }

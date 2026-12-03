@@ -89,13 +89,14 @@ function Assert-RetainedStore($Group,[string]$TaskSid) {
     }
 }
 $resumeHistory=$false
+$collectorSid=Get-CollectorTaskSid
 # При чистой установке выбор обязателен. Пароль администратора установщику не передаётся.
 if ($AdminSid) { [void](Get-SelectedLocalAdmin $AdminSid) }
 elseif ($fresh) { throw 'При первой установке выберите администратора в окне программы или укажите -AdminSid.' }
 if ($fresh) {
     $retainedGroup=Get-LocalGroup -Name $readersName -ErrorAction SilentlyContinue
     if ($retainedGroup -and [IO.File]::Exists($active)) {
-        Assert-RetainedStore $retainedGroup (Get-CollectorTaskSid)
+        Assert-RetainedStore $retainedGroup $collectorSid
         $resumeHistory=$true
     }
     foreach ($path in @($app,$store)) {
@@ -133,7 +134,8 @@ function Save-Config($NewConfig) {
 }
 try {
   if (![IO.File]::Exists($meta)) {
-    Save-Config @{format=$sourceId}
+    # Если установка прервётся, деинсталлятор уже сможет проверить принадлежность задания.
+    Save-Config @{format=$sourceId;taskSid=$collectorSid}
   } else {
     Assert-RegularPath $meta
     $metaOwner = [IO.File]::GetAccessControl($meta).GetOwner([Security.Principal.SecurityIdentifier]).Value
@@ -171,16 +173,19 @@ try {
         catch [IO.IOException] { throw 'Пользователь выполняет обслуживание архива. После завершения команды повторите установку.' }
     }
     $priorMaintenance = Get-ScheduledTask -TaskPath '\' -TaskName $controlTask -ErrorAction SilentlyContinue
+    $restorePriorMaintenance = $false
     if ($priorMaintenance -and $priorMaintenance.State -eq 'Running') { throw 'Дождитесь окончания обслуживания архива.' }
     if ($priorMaintenance) {
         # На старой версии worker читает настройку при старте. Сначала запрещаем
         # новые запуски, затем проверяем уже запущенные экземпляры Планировщика.
-        [void](Disable-ScheduledTask -InputObject $priorMaintenance)
+        if ($priorMaintenance.State -ne 'Disabled') {
+            [void](Disable-ScheduledTask -InputObject $priorMaintenance)
+            $restorePriorMaintenance = $true
+        }
         $scheduler = New-Object -ComObject 'Schedule.Service'
         $scheduler.Connect()
         $inFlight = @($scheduler.GetRunningTasks(1) | Where-Object { $_.Path -ieq ("\$controlTask") })
         if ($inFlight.Count) {
-            if ($priorMaintenance.State -ne 'Disabled') { [void](Enable-ScheduledTask -InputObject $priorMaintenance) }
             throw 'Обслуживание архива уже выполняется. Дождитесь его завершения и повторите установку.'
         }
     }
@@ -210,7 +215,10 @@ try {
     if (!$readers) { $readers = New-LocalGroup -Name $readersName -Description 'Local USB Audit read and export' }
     $r = $readers.SID.Value
     if ($previous.readersSid -and $r -ne $previous.readersSid) { throw 'SID группы читателей изменился.' }
-    $w = Get-CollectorTaskSid
+    $w = $collectorSid
+    # Дальше меняются права и файлы установки. Старый обработчик может работать
+    # только с полностью прежней конфигурацией; новый включаем после Save-Config.
+    $restorePriorMaintenance = $false
     # Задание читает сценарии с собственным SID, в том числе при ограниченном токене службы.
     Set-GuardedDirectory $app "$adminPath(A;OICI;0x1200a9;;;$w)"
     $config = [ordered]@{format=$sourceId; custodianMode='ExistingAdmin'; custodianAccount=$account;
@@ -395,10 +403,14 @@ try {
     Write-Host 'После добавления в группу читателей выйдите из Windows и войдите снова. Переподключите тестовый СНИ и проверьте запись и чтение файла по имени.'
 } finally {
     if ($lockedWorker) { $lockedWorker.Dispose() }
+    if ($restorePriorMaintenance) {
+        try { [void](Enable-ScheduledTask -InputObject $priorMaintenance) }
+        catch { Write-Warning "Не удалось возобновить обслуживание архивов: $_" }
+    }
     if ($lockedSubmit) { $lockedSubmit.Dispose() }
-    $setupLock.Dispose()
     if ($restartPriorCollector) {
         try { Start-ScheduledTask -TaskName $collectorTask }
         catch { Write-Warning "Не удалось возобновить работу сборщика: $_" }
     }
+    $setupLock.Dispose()
 }

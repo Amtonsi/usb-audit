@@ -36,7 +36,7 @@ async function stop(child){
     if(!child || child.exitCode!==null || child.signalCode!==null)return;
     const ended=once(child,'exit');child.kill();await ended;
 }
-let worker,chrome,ws;
+let worker,chrome,locker,ws;
 try {
     await Promise.all([path.join(data,'Active'),path.join(data,'Archive'),downloads].map(d=>fs.mkdir(d,{recursive:true})));
     const event={type:'connect',deviceId:'TEST',session:'test',time:new Date().toISOString()};
@@ -75,9 +75,21 @@ try {
     }
     await delay(5400);assert.equal(before,(await fs.stat(report)).mtimeMs,'Пустой цикл перезаписал HTML');
     await evaluate("document.getElementById('file-mode').value='all';filterReport(true)");
+    // Программа чтения может на время запретить атомарную замену файла метки.
+    locker=spawn('powershell.exe',['-NoProfile','-NonInteractive','-Command',
+        "$f=[IO.File]::Open($env:USB_TEST_SIGNAL,'Open','Read','Read'); try { [Console]::WriteLine('ready'); [void][Console]::ReadLine() } finally { $f.Dispose() }"],
+        {env:{...env,USB_TEST_SIGNAL:signal},stdio:['pipe','pipe','inherit'],windowsHide:true});
+    assert.equal(String((await once(locker.stdout,'data'))[0]).trim(),'ready');
+    await fs.appendFile(file,JSON.stringify({...event,type:'status',time:new Date().toISOString(),message:'marker lock test'})+'\n');
+    const firstUpdate=await until('Обновление HTML при занятой метке',async()=>{
+        const stamp=(await fs.stat(report)).mtimeMs;return stamp!==before&&stamp;
+    });
     await fs.appendFile(file,JSON.stringify({...event,type:'file',time:new Date().toISOString(),path:'F:\\live-test.txt',accessMask:'0x2'})+'\n');
+    await until('Сборка следующего HTML при занятой метке',async()=>worker.exitCode!==null||(await fs.stat(report)).mtimeMs!==firstUpdate);
+    assert.equal(worker.exitCode,null,'Обновитель завершился при временной блокировке метки');
+    const lockReleased=once(locker,'exit');locker.stdin.end('\n');assert.equal((await lockReleased)[0],0);
     await until('Изменение отображено в той же вкладке',()=>evaluate("document.querySelector('#files tbody')?.textContent.includes('live-test.txt')&&document.getElementById('file-mode')?.value==='all'"));
-    names.push('запись в открытой вкладке, сохранение режима, отсутствие холостых перезаписей');
+    names.push('запись в открытой вкладке, восстановление после блокировки метки, сохранение режима, отсутствие холостых перезаписей');
     // При недоступном источнике видны причина и результаты последней удачной сборки.
     const held=file+'.hold';const liveStamp=(await fs.stat(report)).mtimeMs;
     await fs.rename(file,held);
@@ -91,9 +103,28 @@ try {
     await until('Новый архив',()=>evaluate("document.getElementById('total-devices')?.textContent==='2'"));
     const archiveJob=spawn('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',script,'-ArchiveName',archiveName,'-NoOpen'],{env,stdio:'ignore',windowsHide:true});
     assert.equal((await once(archiveJob,'exit'))[0],0);assert.ok(existsSync(path.join(directory,'Archive-'+path.basename(archiveName,'.jsonl')+'.html')));
+    // Ручной вызов из EXE пишет в тот же основной HTML, что и обновитель.
+    const complete=await fs.readFile(report);
+    const partial=path.join(temp,'partial.html');
+    await fs.rename(file,held);
+    try {
+        async function manual(args) {
+            const job=spawn('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',script,'-NoOpen',...args],
+                {env,stdio:'ignore',windowsHide:true});
+            return (await once(job,'exit'))[0];
+        }
+        const code=await manual([]);
+        assert.ok(complete.equals(await fs.readFile(report)),'Ручное открытие заменило полный основной отчёт неполным');
+        assert.notEqual(code,0,'Должна быть показана ошибка формирования основного отчёта');
+        assert.equal(await manual(['-OutputPath',partial]),0);
+        const partialText=await fs.readFile(partial,'utf8');
+        const partialMeta=JSON.parse(Buffer.from(partialText.match(/id="report-meta">([^<]+)</)[1],'base64'));
+        assert.equal(partialMeta.problems.length,1);assert.equal(partialMeta.liveUri,undefined);
+        assert.equal((partialText.match(/class="log-source"/g)||[]).length,1);
+    } finally {await fs.rename(held,file);}
     await fs.unlink(archiveFile);
     await until('Удалённый архив исключён',()=>evaluate("document.getElementById('total-devices')?.textContent==='1'"));
-    names.push('сохранение последнего отчёта при ошибке, восстановление, создание и удаление архива');
+    names.push('сохранение полного отчёта при ручном открытии и при обновлении, отдельный неполный снимок, создание и удаление архива');
     await command('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:downloads});
     await evaluate("document.getElementById('export').click()");
     const saved=await until('Портативный HTML',async()=>(await fs.readdir(downloads)).find(f=>f.endsWith('.html')));
@@ -113,6 +144,6 @@ try {
     console.log('Проверено: '+names.join('; '));
     await command('Browser.close');
 } finally {
-    ws?.close();await stop(chrome);await stop(worker);
+    ws?.close();await stop(locker);await stop(chrome);await stop(worker);
     await fs.rm(temp,{recursive:true,force:true,maxRetries:5,retryDelay:300});
 }

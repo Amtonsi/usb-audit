@@ -36,6 +36,15 @@ assert rows[0]['type']=='status' and len({r['session'] for r in rows if r['type'
 assert (work/'abrupt'/'probes.txt').read_text().splitlines()==['8 deferred','12 False True','16 False False']
 rows=run('transient',[frame(0,p),frame(4,a),frame(8,p),frame(12,p)])
 assert transitions(rows)==['connect'],transitions(rows)
+between_scans=[dict(change='created',path='between-scans.txt',at=6)]
+rows=run('transient-file',[frame(0,p),frame(4,a),frame(8,p,changes=between_scans),frame(12,p)])
+observed=[r for r in rows if r.get('source')=='volumeWatcher']
+assert len(observed)==1 and observed[0]['path'].endswith('\\between-scans.txt'),('lost file during transient inventory miss',observed)
+assert observed[0]['session']==next(r['session'] for r in rows if r['type']=='connect')
+late_delivery=[dict(change='changed',path='before-removal.txt',at=3),*between_scans]
+rows=run('confirmed-removal-file',[frame(0,p),frame(4,a),frame(8,a,changes=late_delivery)])
+observed=[r for r in rows if r.get('source')=='volumeWatcher']
+assert len(observed)==1 and observed[0]['path'].endswith('\\before-removal.txt'),('wrong side of confirmed disconnect',observed)
 rows=run('wmi',[frame(0,p),frame(4,p),frame(8,a,events=[{'kind':3,'at':7}])])
 assert transitions(rows)==['connect','disconnect']
 assert ss(reason(rows,'disconnect','volumeEvent'),'time')==7
@@ -73,6 +82,7 @@ assert [r['change'] for r in observed]==['created','changed','deleted','renamed'
 assert observed[-1]['oldPath']==r'\Device\HarddiskVolume88\old.txt'
 assert all(r['path'].startswith('\\Device\\HarddiskVolume88\\') and 'account' not in r and 'process' not in r for r in observed)
 print('Passed USB volume notifications: create, change, delete, old and new rename paths, and stale session exclusion.')
+print('Passed retention of queued volume changes across transient inventory loss and confirmed removal.')
 print('Passed real collector loop in Windows PowerShell: abrupt removal, time interval, delayed file binding, reconnect, debounce, WMI removal/reinsert, failed inventory, observation gap and checkpoint restart.')
 
 scratch.cleanup()

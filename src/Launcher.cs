@@ -17,8 +17,8 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using System.Xml;
 
-[assembly: AssemblyVersion("1.2.2.0")]
-[assembly: AssemblyFileVersion("1.2.2.0")]
+[assembly: AssemblyVersion("1.2.5.0")]
+[assembly: AssemblyFileVersion("1.2.5.0")]
 
 internal static class UsbAudit
 {
@@ -771,6 +771,7 @@ internal sealed class Dashboard : Form
     {
         if (busy) return;
         busy=true; RefreshState();
+        string installResult = null;
         state.Text = action == "install" ? "Подтвердите запрос Windows и выберите ответственного за архивы в окне установки." :
             action == "report" ? "Формируется отчёт…" : "Выполняется проверка…";
         try
@@ -781,6 +782,8 @@ internal sealed class Dashboard : Form
                 if (code == 0) MessageBox.Show(this,
                     "Сборщик запущен. Выйдите из учётной записи и войдите снова, чтобы применились новые права чтения. Подключите тестовый СНИ после входа.",
                     UsbAudit.Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                else installResult = code == 3 ? "Выбор ответственного отменён." :
+                    "Установщик завершился с ошибкой (код " + code + ").";
             }
             else
             {
@@ -793,7 +796,11 @@ internal sealed class Dashboard : Form
         catch (Win32Exception e) { MessageBox.Show(this, e.NativeErrorCode == 1223 ?
             "Windows отменила запрос повышения прав." : e.Message, UsbAudit.Title); }
         catch (Exception e) { MessageBox.Show(this,e.Message,UsbAudit.Title,MessageBoxButtons.OK,MessageBoxIcon.Error); }
-        finally {busy=false;RefreshState();}
+        finally {
+            busy=false;RefreshState();
+            // Обновление кнопок также меняет текст состояния. Сохраняем результат попытки на экране.
+            if (installResult != null) state.Text = installResult;
+        }
     }
     internal static void ShowText(Form owner, string title, string value)
     {

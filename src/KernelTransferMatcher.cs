@@ -24,6 +24,10 @@ public sealed class UsbAuditTransferMatcher
         public int Pid;
         public long First, Last, Read, SecurityId;
         public bool Ambiguous, KernelWrite;
+        public bool Matches(string destination, long ticks)
+        {
+            return Same(Destination,destination) && ticks >= First-Window && ticks <= Last+Window;
+        }
         public void Consider(string source, long ticks)
         {
             if (Source != null && !Same(Source, source)) { Ambiguous = true; return; }
@@ -70,7 +74,7 @@ public sealed class UsbAuditTransferMatcher
     {
         public readonly Dictionary<string,ReadHistory> Reads = new Dictionary<string,ReadHistory>(StringComparer.OrdinalIgnoreCase);
         public readonly List<Write> Writes = new List<Write>();
-        public readonly List<Write> Sent = new List<Write>();
+        public readonly List<Write> Settled = new List<Write>();
         public long Last, SuppressUntil;
     }
     const long Window = 8 * TimeSpan.TicksPerSecond;
@@ -197,8 +201,8 @@ public sealed class UsbAuditTransferMatcher
         // Популярные имена (например index.js в разных каталогах) могут быть
         // неоднозначны для одного процесса. Изолируем только это имя и PID.
         if (ticks < bucket.SuppressUntil) { bucket.SuppressUntil = Math.Max(bucket.SuppressUntil,ticks+Window); return; }
-        if ((bucket.Reads.Count>=32 && read && !bucket.Reads.ContainsKey(file.Path)) || bucket.Writes.Count+bucket.Sent.Count>64) {
-            nameLimits++;lost=true;bucket.Reads.Clear();bucket.Writes.Clear();bucket.Sent.Clear();bucket.SuppressUntil=ticks+Window;return;
+        if ((bucket.Reads.Count>=32 && read && !bucket.Reads.ContainsKey(file.Path)) || bucket.Writes.Count+bucket.Settled.Count>64) {
+            nameLimits++;lost=true;bucket.Reads.Clear();bucket.Writes.Clear();bucket.Settled.Clear();bucket.SuppressUntil=ticks+Window;return;
         }
         if (read) {
             ReadHistory history;
@@ -207,10 +211,11 @@ public sealed class UsbAuditTransferMatcher
             foreach (var w in bucket.Writes)
                 if (ticks >= w.First-Window && ticks <= w.Last+Window) w.Consider(file.Path,ticks);
         } else {
-            if(securityId>0 && bucket.Sent.Any(s=>Same(s.Destination,file.Path) && ticks>=s.First-Window && ticks<=s.Last+Window))return;
+            // Security может доставить начало длительной записи после последнего блока ETW.
+            if (securityId>0 && bucket.Settled.Any(s=>s.Matches(file.Path,ticks))) return;
             Write w = null;
             foreach (var prev in bucket.Writes)
-                if (Same(prev.Destination,file.Path) && Math.Abs(ticks-prev.Last) <= Window) { w=prev; break; }
+                if (prev.Matches(file.Path,ticks)) { w=prev; break; }
             if (w == null) {
                 w = new Write { First=ticks, Last=ticks, Destination=file.Path, Pid=pid };
                 bucket.Writes.Add(w);
@@ -244,12 +249,14 @@ public sealed class UsbAuditTransferMatcher
                             ready.Enqueue(new Pair { SourceNt=w.Source,DestinationNt=w.Destination,
                                 ProcessId=w.Pid,ReadTicks=w.Read,WriteTicks=w.First,
                                 HasKernelWrite=w.KernelWrite,SecurityWriteId=w.SecurityId });
-                            bucket.Sent.Add(w);
                         } else if(w.Ambiguous) ambiguous++;
+                        // Запоминаем и неоднозначный результат: запоздалое событие
+                        // начала записи не должно заново выбрать один из источников.
+                        if (w.Source!=null) bucket.Settled.Add(w);
                     }
                     foreach(var h in bucket.Reads.Values) h.Prune(retained);
                     foreach (var r in bucket.Reads.Where(x=>x.Value.Empty).Select(x=>x.Key).ToArray()) bucket.Reads.Remove(r);
-                    bucket.Sent.RemoveAll(w=>w.Last<retained);
+                    bucket.Settled.RemoveAll(w=>w.Last<retained);
                 }
                 foreach (var name in names.Where(n=>n.Value.Last < retained && n.Value.Writes.Count==0).Select(n=>n.Key).ToArray()) {
                     names.Remove(name);bucketCount--;

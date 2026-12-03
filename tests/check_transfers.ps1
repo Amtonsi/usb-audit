@@ -293,7 +293,42 @@ try {
                     if ($case -eq 'move-zero') {[IO.File]::WriteAllBytes($renamed,[byte[]]@())}
                 }
             }
+            # Два отдельных прохода сборщика. Размер назначения и уведомления Windows
+            # могут ещё не быть готовы при первом осмотре команды Проводника.
+            foreach ($case in 'late-notice','partial-size','no-notice','replaced-before-retry','notification-too-late','expired') {
+                Reset-Case
+                $script:localRoots=$nativeRoots
+                $script:localAliases=@($nativeRoots.Keys | Sort-Object Length -Descending)
+                $command=[pscustomobject]@{SourceNt=$nt+$renamed.Substring(2);DestinationNt=$nt+$sourceFile.Substring(2);
+                    ProcessId=0x987;Operation='copy';FileSize=$content.Length;Ticks=$instant.Ticks}
+                [IO.File]::WriteAllBytes($renamed,$content)
+                $bytes=if($case -ne 'partial-size') {$content} else {[byte]42}
+                [IO.File]::WriteAllBytes($sourceFile,[byte[]]$bytes)
+                Add-ShellTransfer $command
+                if ($case -eq 'partial-size') {Add-UsbDestinationNotice $sourceFile $usb $instant 'created' 'initial-create'}
+                $firstCheck=if ($case -eq 'expired') {9} else {3}
+                Complete-TransferObservations $instant.AddSeconds($firstCheck) -KernelOnly
+                if (@($pending | Where-Object type -eq 'transfer').Count) {throw "Premature Shell result: $case"}
+                [IO.File]::WriteAllBytes($sourceFile,$content)
+                if ($case -notin 'no-notice','partial-size') {
+                    $at=if($case -eq 'notification-too-late') {$instant.AddSeconds(5)}else{$instant}
+                    Add-UsbDestinationNotice $sourceFile $usb $at 'changed' 'late-delivered-watch'
+                }
+                if ($case -eq 'replaced-before-retry') {
+                    Add-UsbDestinationNotice $sourceFile $usb $instant.AddSeconds(3) 'deleted' 'later-delete'
+                    Add-UsbDestinationNotice $sourceFile $usb $instant.AddSeconds(4) 'created' 'later-create'
+                }
+                Complete-TransferObservations $instant.AddSeconds($firstCheck+3)
+                Complete-TransferObservations $instant.AddSeconds(19)
+                $rows=@($pending | Where-Object type -eq 'transfer')
+                if ($case -in 'late-notice','partial-size') {
+                    if ($rows.Count -ne 1 -or $rows[0].source -ne 'shellFileOperation' -or $rows[0].destinationBytes -ne $content.Length) {
+                        throw "Shell retry $case expected one confirmed transfer, got $($rows.Count)"
+                    }
+                } elseif ($rows.Count) {throw "Unexpected transfer after Shell retry: $case"}
+            }
         } finally {[IO.File]::Delete($renamed)}
+        'Passed late Shell notifications, growing destination, expiry, replacement and one-time confirmation.'
         'Passed Shell zero-byte copy and move, different destination name, both directions, NTFS metadata, exact size, cancelled/skipped intent, unrelated writer, stale changes and integrated de-duplication.'
         'Passed PC to USB: ETW and Security outside configured folders, cross-source de-duplication, digest/missing source, record linkage, restart and ambiguity rejection.'
         return

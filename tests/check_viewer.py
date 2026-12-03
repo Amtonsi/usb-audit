@@ -17,6 +17,28 @@ try{
     if(document.title==='Архив'){
         check(rows('devices')===0 && rows('archives')===1,'Действия с архивами без носителей');
         check(!$('archive-scope-note').hidden && $('outgoing').hidden,'Отдельный архив');
+    }else if(meta.scope==='reconnected'){
+        find('SERIAL-A');
+        check($('devices').tBodies[0].rows[0].cells[5].textContent==='Извлечён','Старый сеанс скрывает подтверждённое извлечение');
+        const history=[...$('sessions').tBodies[0].rows];
+        check(history.length===2 && history[0].cells[2].textContent==='Извлечён' &&
+              history[1].cells[2].textContent.includes('Не определено') &&
+              history[1].cells[1].textContent==='Не зафиксировано','Нельзя приписывать старому сеансу точное извлечение');
+        $('from').value='2026-11-25';$('to').value='2026-11-25';filterReport();
+        check(rows('sessions')===1,'Старый сеанс попал в день следующего подключения');
+        $('from').value='2026-11-26';$('to').value='2026-11-26';filterReport();
+        check(rows('devices')===0,'Завершившиеся подключения попали в последующий день');
+        find('SERIAL-B');
+        check(rows('devices')===1 && $('devices').tBodies[0].rows[0].cells[5].textContent==='Открыт',
+              'Другой носитель должен остаться открытым');
+    }else if(meta.scope==='midnight'){
+        const wanted=['уведомление.txt','аудит.txt','точная-связь.txt','по-времени.txt'];
+        for(const day of ['2026-11-24','2026-11-25']){
+            $('from').value=day;$('to').value=day;filterReport();
+            const paths=[...$('files').tBodies[0].rows].map(r=>r.cells[3].textContent);
+            check(paths.length===4 && wanted.every(name=>paths.includes('E:\\'+name)),
+                  'Исчезли операции при отборе по дате '+day+' '+paths.join(', '));
+        }
     }else if(meta.scope==='shell'){
         const transfers=[...$('transfers').tBodies[0].rows];
         const into=transfers.find(r=>r.cells[0].textContent.includes('Компьютер → USB'));
@@ -206,6 +228,29 @@ def main():
     with tempfile.TemporaryDirectory(prefix="usb-audit-viewer-") as temp:
         browser, folder = local_browser(), Path(temp)
         render(browser, folder, [archive], "archive")
+        older = dict(legacy, time="2026-11-23T12:00:00", serial="SERIAL-A")
+        later = dict(older, session="later", time="2026-11-25T00:00:00")
+        independent = dict(older, session="independent", serial="SERIAL-B")
+        # Конец первого подключения мог попасть в архив, которого уже нет в отчёте.
+        render(browser, folder, [dict(later, type="disconnect", time="2026-11-25T01:00:00"),
+                                 older, independent, later], "reconnected")
+        # Без суффикса Z браузер читает эти ISO-даты в локальной зоне фильтра.
+        before, after = "2026-11-24T23:59:59.800", "2026-11-25T00:00:00.200"
+        midnight = [dict(current, time=before)]
+        for name in ("уведомление.txt", "аудит.txt", "точная-связь.txt", "по-времени.txt"):
+            path = "E:\\" + name
+            notice = dict(current, type="file", source="volumeWatcher", change="changed", path=path)
+            midnight.append(dict(notice, uid=name, time=after))
+            if name == "уведомление.txt":
+                midnight.append(dict(notice, time=before))
+            elif name == "аудит.txt":
+                midnight.append(dict(current, type="file", accessMask="0x2", path=path, time=before))
+            else:
+                edge = dict(kernel, localPath="C:\\Источник\\"+name, path=path, destination=path, time=before)
+                if name == "точная-связь.txt":
+                    edge["destinationEventUid"] = name
+                midnight.append(edge)
+        render(browser, folder, midnight, "midnight")
         shell_copy = dict(current, type="transfer", direction="toUsb", source="shellFileOperation",
                           evidence="shellDestinationObserved", operation="copy", shellEventId=18905, processId=321,
                           localPath=r"C:\Папка\ноль.txt", path=r"H:\ноль.txt", destination=r"H:\ноль.txt",

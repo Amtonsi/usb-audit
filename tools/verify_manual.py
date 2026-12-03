@@ -53,7 +53,9 @@ def verify(manual, exe):
     assert set(doc.downloads) == {*FILES, "USB-Audit-sources.zip"}
     assert hashlib.sha256(exe.read_bytes()).hexdigest() in page
     assert f'<meta name="author" content="{AUTHOR}">' in page and f'USB-Audit {RELEASE}' in page
-    assert {"algorithm", "start", "outgoing", "archive-events", "uninstall", "license"} <= doc.ids
+    assert {"algorithm", "start", "outgoing", "test", "test-install", "test-paths", "test-report",
+            "test-archive", "test-suite", "archive-events", "uninstall", "license"} <= doc.ids
+    assert "test" in doc.anchors
     assert page.index('id="algorithm"') < page.index('id="start"')
     assert {"title-setup", "title-collect", "title-transfer", "title-actions"} <= doc.ids
     assert page.count('<svg class="audit-flow"') == 4

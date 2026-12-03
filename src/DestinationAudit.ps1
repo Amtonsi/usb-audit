@@ -45,7 +45,11 @@ function Set-UsbDestinationAudit([string]$AppDirectory,[string[]]$Paths) {
     $config = Read-UsbDestinationSettings $AppDirectory
     $inbox = Get-UsbInboxPath
     if (!$Paths -and !@($config.folders).Count) { $Paths = @($inbox) }
-    $requested = @(@($config.folders | ForEach-Object { $_.path }) + @($Paths) | Where-Object { $_ } | ForEach-Object { Get-UsbDestinationPath $_ } | Sort-Object -Unique)
+    # NTFS различает составные и разложенные Unicode-имена. Регистр обычного пути несущественен.
+    $requested = [Collections.Generic.SortedSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($candidate in (@($config.folders | ForEach-Object { $_.path }) + @($Paths))) {
+        if ($candidate) { [void]$requested.Add((Get-UsbDestinationPath $candidate)) }
+    }
     $checkedDrives = @{}
     foreach ($path in $requested) {
         $letter = $path.Substring(0,1)
@@ -67,7 +71,7 @@ function Set-UsbDestinationAudit([string]$AppDirectory,[string[]]$Paths) {
         Assert-RegularPath $path
         $sec = [IO.Directory]::GetAccessControl($path,[Security.AccessControl.AccessControlSections]::Audit)
         $before = Get-UsbAuditDescriptor $sec
-        $entry = $config.folders | Where-Object { $_.path -ieq $path } | Select-Object -First 1
+        $entry = $config.folders | Where-Object { [string]::Equals($_.path,$path,[StringComparison]::OrdinalIgnoreCase) } | Select-Object -First 1
         if ($entry -and $entry.after -eq $before) { continue }
         if ($entry -and $entry.before -ne $before) { throw "Параметры аудита папки изменились после установки: $path. Сверьте её SACL перед обновлением." }
         $rule = [Security.AccessControl.FileSystemAuditRule]::new([Security.Principal.SecurityIdentifier]::new('S-1-1-0'),[Security.AccessControl.FileSystemRights]6,'ContainerInherit, ObjectInherit','InheritOnly','Success')
@@ -101,7 +105,7 @@ function Remove-UsbDestinationAudit([string]$AppDirectory) {
                 [IO.Directory]::SetAccessControl($path,$sec)
             } elseif ($current -ne $entry.before) { throw "В папке изменился аудит: $path. Сверьте текущую SACL с destinations.json." }
         }
-        $config.folders = @($config.folders | Where-Object { $_.path -ine $path })
+        $config.folders = @($config.folders | Where-Object { ![string]::Equals($_.path,$path,[StringComparison]::OrdinalIgnoreCase) })
         Save-UsbDestinationSettings $AppDirectory $config
     }
     [IO.File]::Delete($file)

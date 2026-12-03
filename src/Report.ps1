@@ -56,11 +56,15 @@ if ($Watch) {
             if ($lastSignal -cne $stateKey -or ($now-$lastWrite).TotalSeconds -ge 15) {
                 $unix = [datetimeoffset]::UtcNow.ToUnixTimeSeconds()
                 $css = ":root{--usb-generation:$generation;--usb-heartbeat:$unix;--usb-state:$phase}"
-                [IO.File]::WriteAllText($tempSignal,$css,$utf8)
-                if ([IO.File]::Exists($signal)) { [IO.File]::Replace($tempSignal,$signal,[Management.Automation.Language.NullString]::Value) }
-                else { [IO.File]::Move($tempSignal,$signal) }
-                $lastSignal=$stateKey
-                $lastWrite=$now
+                try {
+                    [IO.File]::WriteAllText($tempSignal,$css,$utf8)
+                    if ([IO.File]::Exists($signal)) { [IO.File]::Replace($tempSignal,$signal,[Management.Automation.Language.NullString]::Value) }
+                    else { [IO.File]::Move($tempSignal,$signal) }
+                    $lastSignal=$stateKey
+                    $lastWrite=$now
+                } catch [IO.IOException], [UnauthorizedAccessException] {
+                    # Метка может быть занята читателем. Следующий цикл повторит публикацию последнего состояния.
+                }
             }
             Start-Sleep -Seconds 5
         }
@@ -247,7 +251,8 @@ try {
     if (!$handles.Count) {
         throw ('Не удалось открыть ни одного журнала. После добавления в группу читателей выйдите из Windows и войдите снова. ' + ($problems -join ' '))
     }
-    if ($RequireComplete -and $problems.Count) { throw ($problems -join ' ') }
+    # Кнопка в EXE и задача читателя используют общий HTML. Неполный снимок можно сохранить отдельно.
+    if (($RequireComplete -or $live) -and $problems.Count) { throw ($problems -join ' ') }
     $writer = [IO.StreamWriter]::new($scratch, $false, $utf8)
     $writer.Write($template.Substring(0, $offset))
     $computerName = if ($Demo) { 'ARM-DEMO' } else { $env:COMPUTERNAME }

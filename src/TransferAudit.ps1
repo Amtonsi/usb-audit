@@ -529,21 +529,40 @@ function Add-ShellTransfer($Operation) {
 # именем, в том числе пустой, не считается самостоятельным подтверждением.
 function Complete-ShellTransfers($ByDestination,[long]$WatermarkTicks,[long]$Gap) {
     $distance=2*[timespan]::TicksPerSecond
+    $lastChance=$WatermarkTicks-$script:transferWindow*[timespan]::TicksPerSecond
     foreach ($shell in $script:transferEvents) {
-        if ($shell.kind -ne 'shell' -or $shell.ticks -gt $WatermarkTicks-$distance) {continue}
+        if ($shell.kind -notin 'shell','shellWait' -or $shell.ticks -gt $WatermarkTicks-$distance) {continue}
+        $retry=$shell.kind -eq 'shellWait'
         $shell.kind='shellDone'
         if ($shell.ticks -le $Gap) {continue}
-        $peers=@($ByDestination[$shell.path] | Where-Object {$_ -ne $shell -and
+        $destinationEvents=$ByDestination[$shell.path]
+        $peers=@($destinationEvents | Where-Object {$_ -ne $shell -and
             [math]::Abs([long]$_.ticks-[long]$shell.ticks) -le $distance})
         # Два запроса к одному назначению нельзя подтверждать одним уведомлением.
-        if (@($peers | Where-Object {$_.kind -in 'shell','shellDone' -or $_.published}).Count) {continue}
+        if (@($peers | Where-Object {$_.kind -in 'shell','shellWait','shellDone' -or $_.published}).Count) {continue}
+        # При повторном осмотре имя уже могло перейти другому файлу или другой
+        # команде. Сведения о новом назначении не подтверждают старую операцию.
+        if ($retry) {
+            $replaced=$false
+            foreach ($other in $destinationEvents) {
+                if ($other.ticks -le $shell.ticks) {continue}
+                if ($other.kind -eq 'removed') {$replaced=$true;break}
+                if ($other.ticks -le $shell.ticks+$distance) {continue}
+                $otherWriter=$other.kind -in 'write','done' -and $other.pidValue -ne $shell.pidValue
+                if ($other.kind -like 'shell*' -or $other.change -in 'Created','Renamed' -or $otherWriter) {$replaced=$true;break}
+            }
+            if ($replaced) {continue}
+        }
         $when=[datetime]::new([long]$shell.ticks,[datetimekind]::Utc)
         $now=[datetime]::UtcNow
         $current=Find-Session $shell.usbPath $now
         if (!$current -or $current.firstAbsent -or $current.removalSignal -or $current.session -ne $shell.identity.session) {continue}
         $toUsb=$shell.direction -eq 'toUsb'
         $target=[UsbAuditFileComparison]::InspectTarget($shell.path,$shell.destinationNt)
-        if (!$target -or $target.Length -ne $shell.fileSize) {continue}
+        if (!$target -or $target.Length -ne $shell.fileSize) {
+            if ($shell.ticks -gt $lastChance) {$shell.kind='shellWait'}
+            continue
+        }
         $observations=@($peers | Where-Object {($_.direction -eq 'toUsb') -eq $toUsb -and
             (!$toUsb -or $_.identity.session -eq $current.session)})
         $writes=@($observations | Where-Object {$_.kind -in 'write','done'})
@@ -558,7 +577,12 @@ function Complete-ShellTransfers($ByDestination,[long]$WatermarkTicks,[long]$Gap
         # Для произвольной локальной папки проверяем ChangeTime NTFS по дескриптору
         # назначения. Засчитываем только изменение ПОСЛЕ события в двухсекундном окне.
         $recentLocal=(!$toUsb -and $target.ChangeTicks -gt $shell.ticks -and $target.ChangeTicks-$shell.ticks -le $distance)
-        if (!$writes.Count -and !$watch.Count -and !$localChanged -and !$recentLocal) {continue}
+        if (!$writes.Count -and !$watch.Count -and !$localChanged -and !$recentLocal) {
+            # Следующий проход может принести запоздавшее событие, отметка
+            # времени которого по-прежнему должна попасть в исходное окно.
+            if ($shell.ticks -gt $lastChance) {$shell.kind='shellWait'}
+            continue
+        }
         $usbEdge=[pscustomobject]@{path=$shell.usbPath;identity=$shell.identity;volumePath=Get-TransferVolumePath $shell.usbPath $current}
         $digest=Get-TransferDigest $usbEdge $shell.localPath $when
         if ($digest -in 'directory','different') {continue}

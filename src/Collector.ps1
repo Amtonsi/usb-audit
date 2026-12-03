@@ -412,7 +412,7 @@ function New-VolumeChangeWatcher([string]$NtRoot) {
 function Update-VolumeChangeWatchers([datetime]$Now) {
     $wanted=@{}
     foreach ($session in $state.sessions) {
-        if ($session.end -or $session.firstAbsent -or $session.removalSignal) { continue }
+        if ($session.end -or $session.removalSignal) { continue }
         foreach ($volume in $session.volumes) {
             $nt=$volume.paths | Where-Object { $_ -match '^\\Device\\HarddiskVolume\d+\\?$' } | Select-Object -First 1
             if (!$nt) {
@@ -421,7 +421,9 @@ function Update-VolumeChangeWatchers([datetime]$Now) {
             }
             $nt=$nt.TrimEnd('\')
             $key=$session.session+'|'+$nt
-            $wanted[$key]=$true
+            # При первом пропуске опроса сохраняем очередь открытого дескриптора тома.
+            # Следующий снимок уточнит границу сеанса, по которой отберём уведомления.
+            $wanted[$key]=!$session.firstAbsent
             if (!$script:volumeWatches.ContainsKey($key)) {
                 $script:volumeWatches[$key]=@{nt=$nt;session=$session.session;watch=$null;retry=[datetime]::MinValue}
             }
@@ -429,6 +431,7 @@ function Update-VolumeChangeWatchers([datetime]$Now) {
     }
     foreach ($key in @($script:volumeWatches.Keys)) {
         $slot=$script:volumeWatches[$key]
+        if ($wanted.ContainsKey($key) -and !$wanted[$key]) { continue }
         if ($slot.watch) {
             # Уже доставленные уведомления относятся к старому дескриптору. Их можно
             # записать и после отсоединения, если время попадает в границы его сеанса.
