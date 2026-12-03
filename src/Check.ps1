@@ -63,7 +63,7 @@ namespace LocalUsbAudit {
 }
 
 foreach ($policy in @(
-    @{Name='Аудит съёмных носителей'; Id='0cce9245-69ae-11d9-bed3-505054503030'},
+    @{Name='Аудит съёмных носителей'; Id='0cce9245-69ae-11d9-bed3-505054503030'; Required=3},
     @{Name='Аудит Plug and Play'; Id='0cce9248-69ae-11d9-bed3-505054503030'},
     @{Name='Аудит файловой системы'; Id='0cce921d-69ae-11d9-bed3-505054503030'; Required=3},
     @{Name='Аудит отказов операций с дескрипторами'; Id='0cce9223-69ae-11d9-bed3-505054503030'; Required=2}

@@ -4,7 +4,9 @@
 
 USB-Audit ведёт на одном компьютере Windows историю подключений съёмных носителей информации (СНИ). В локальном отчёте выбираем флешку по идентификатору и серийному номеру, видим время подключения и извлечения. При копировании или перемещении через Проводник отчёт показывает исходный файл и путь назначения, если Windows зарегистрировала оба пути. Для каждой операции можно проверить, какие события её подтверждают.
 
-**Выпуск 1.2.5 для Windows x64** · [Скачать полный комплект ZIP](https://github.com/Amtonsi/usb-audit/releases/download/v1.2.5/USB-Audit-Windows-x64.zip) · [Программа EXE](https://github.com/Amtonsi/usb-audit/releases/download/v1.2.5/USB-Audit.exe) · [Руководство с полным листингом](https://github.com/Amtonsi/usb-audit/releases/download/v1.2.5/USB-Audit-Guide.html) · [Скрипт удаления](https://github.com/Amtonsi/usb-audit/releases/download/v1.2.5/Uninstall-UsbAudit.ps1) · [Контрольные суммы SHA-256](https://github.com/Amtonsi/usb-audit/releases/download/v1.2.5/SHA256SUMS.txt)
+**Выпуск 1.3.0 для Windows x64** · [Скачать полный комплект ZIP](https://github.com/Amtonsi/usb-audit/releases/download/v1.3.0/USB-Audit-Windows-x64.zip) · [Программа EXE](https://github.com/Amtonsi/usb-audit/raw/refs/heads/main/release/USB-Audit.exe) · [Руководство с полным листингом](https://github.com/Amtonsi/usb-audit/blob/main/docs/USB-Audit-Guide.html) · [Скрипт удаления](https://github.com/Amtonsi/usb-audit/releases/download/v1.3.0/Uninstall-UsbAudit.ps1) · [Контрольные суммы SHA-256](https://github.com/Amtonsi/usb-audit/blob/main/release/SHA256SUMS.txt)
+
+В версии 1.3.0 в истории появилась отметка **«Доступ к СНИ запрещён»** с указанием времени и основания. Поддерживаются запрет установки устройства политикой Windows, отказ в чтении корня тома и дополнительные источники локального журнала Windows. Для подключения источника службе нужны канал, издатель, код запрета и поле идентификатора экземпляра. Настройка и ограничения описаны в [руководстве](docs/USB-Audit-Guide.html#device-denials).
 
 ## Как читаем историю
 
@@ -156,7 +158,9 @@ $exe = Join-Path $PWD 'dist\USB-Audit.exe'
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File ".\tools\Uninstall-UsbAudit.ps1"
 ```
 
-## Проверка выпуска 1.2.5
+## Проверка выпуска 1.3.0
+
+На ноутбуке и в Windows 10 Test проверили запрет установки физического USB-накопителя политикой Windows. В обоих случаях в отчёте появились событие Security 6423, идентификатор и серийный номер. Для повторения проверки на тестовом АРМ используем раздел «Проверка запрета доступа» в [руководстве](docs/USB-Audit-Guide.html#device-denials).
 
 Подключаем флешку, открываем общий отчёт и выбираем её сеанс. Копируем на флешку небольшой файл с уникальным именем из локального каталога, который не выбирали при установке. В строке «Компьютер → USB» сверяем каталог и имя исходника, путь назначения и основание. Затем копируем файл с флешки в выбранную локальную папку и проверяем строку «USB → компьютер».
 

@@ -11,6 +11,7 @@
 @media(max-width:720px){main{padding:15px 10px 30px}.mast{align-items:flex-start;flex-wrap:wrap}.metric strong{font-size:22px}.metric span{font-size:12px}.panel,.boxhead{padding:12px}.tools .wide{flex-basis:100%;min-width:0}.tools .period{flex:1;min-width:115px}.identity{margin:0 12px 12px}.scroller{scrollbar-color:#9db4b8 #f5f6f7}.boxhead .sub{margin-top:0}}
 .tools select{font:inherit;font-weight:400;color:var(--ink);background:white;border:1px solid #aabdc2;border-radius:6px;padding:7px 9px;min-height:36px;max-width:100%}.tools select:focus-visible{outline:3px solid #467bd0;outline-offset:2px}
 .archives-table{min-width:820px}.transfers-table{min-width:760px}.section-note{padding:8px 19px 12px}.transfers-table summary{padding:2px 0;font-size:12px}
+.status.denied{background:#fae7e4;color:#852b22}
 </style>
 </head>
 <body>
@@ -234,11 +235,17 @@ function groupChanges(s){
 function addRecord(record){
     if(!record || typeof record!=='object') return false;
     const ms = Date.parse(record.time), type = record.type;
-    if(!Number.isFinite(ms) || !['status','connect','disconnect','end_unknown','file','transfer','archiveAudit','shellCommand'].includes(type)) return false;
+    if(!Number.isFinite(ms) || !['status','connect','disconnect','end_unknown','file','transfer','archiveAudit','shellCommand','deviceDenied'].includes(type)) return false;
     if(type!=='status' && type!=='archiveAudit' && (typeof record.session!=='string' || !record.session)) return false;
     if(type==='shellCommand' && (record.evidence!=='shellOutcomeUnknown' ||
         !['copy','move'].includes(record.operation) || !['toUsb','fromUsb'].includes(record.direction) ||
         typeof record.sourcePath!=='string' || !record.sourcePath || typeof record.destination!=='string' || !record.destination))return false;
+    if(type==='deviceDenied'){
+        if(typeof record.deviceId!=='string' || !record.deviceId || !record.basis || !record.evidenceKey)return false;
+        const key=JSON.stringify([type,record.evidenceKey]);
+        if(seenFile.has(key))return true;
+        seenFile.add(key);
+    }
     if(record.uid){if(seen.has(record.uid)) return true; seen.add(record.uid)}
     if(type==='transfer' && record.logEpoch!=null && record.sourceRecordId!=null && record.destinationRecordId!=null){
         const key=JSON.stringify([type,record.direction || 'fromUsb',record.logEpoch,record.sourceRecordId,record.destinationRecordId]);
@@ -267,7 +274,16 @@ function addRecord(record){
         }
         if(ms>=s.volumeTime){s.volumes=record.volumes;s.volumeTime=ms}
     }
-    if(type==='connect'){
+    if(type==='deviceDenied'){
+        (s.denials ??= []).push({time:ms,basis:[record.basis,record.serialSource].filter(Boolean).join(' · ')});
+        if(record.standalone){
+            s.denialOnly=true;
+            const arrival=Date.parse(record.arrival);
+            s.pnpArrival=Number.isFinite(arrival) && arrival<=ms;
+            s.start=s.pnpArrival?arrival:ms;
+            s.denialTime=ms;
+        }
+    } else if(type==='connect'){
         if(s.start===null || ms<s.start){s.start=ms;s.observed=!!record.observedOnly}
     } else if(type==='disconnect' || type==='end_unknown'){
         if(s.end===null || ms>s.end || (ms===s.end && type==='disconnect')){
@@ -355,14 +371,15 @@ function applyRemovalEvidence(evidence){
 }
 applyRemovalEvidence(meta.removalEvidence);
 const allDevices = new Map();
-function state(s){return s.end===null ? (s.start===null || s.nextStart!=null || meta.scope==='archive'?'unknown':'opened') : (s.unknown?'unknown':'closed')}
-const stateNames={opened:'Открыт',closed:'Извлечён',unknown:'Не определено'};
+function state(s){if(s.denials?.length && (s.denialOnly || s.end===null))return 'denied';return s.end===null ? (s.start===null || s.nextStart!=null || meta.scope==='archive'?'unknown':'opened') : (s.unknown?'unknown':'closed')}
+const stateNames={denied:'Доступ к СНИ запрещён',opened:'Открыт',closed:'Извлечён',unknown:'Не определено'};
 for(const s of sessions.values()){
     s.items.sort((a,b)=>b.time-a.time);
     s.transfers.sort((a,b)=>b.time-a.time);
     s.commands.sort((a,b)=>b.time-a.time);
+    if(s.denials?.length)s.denials.sort((a,b)=>a.time-b.time);
     s.changes=groupChanges(s);totalChanges+=s.changes.length;
-    s.recent=s.start ?? s.end ?? Math.max(s.items[0]?.time ?? 0,s.transfers[0]?.time ?? 0,s.commands[0]?.time ?? 0);
+    s.recent=s.start ?? s.end ?? Math.max(s.items[0]?.time ?? 0,s.transfers[0]?.time ?? 0,s.commands[0]?.time ?? 0,s.denials?.[s.denials.length-1]?.time ?? 0);
     const deviceKey = s.deviceId ? JSON.stringify([norm(s.deviceId),norm(s.serial)]) : 'session:'+s.key;
     if(!allDevices.has(deviceKey))allDevices.set(deviceKey,{key:deviceKey,model:s.model,deviceId:s.deviceId,serial:s.serial,sessions:[]});
     allDevices.get(deviceKey).sessions.push(s);
@@ -376,7 +393,7 @@ for(const d of allDevices.values()){
         if(s.start!==start){nextStart=start;start=s.start}
         if(s.end===null && nextStart!==null)s.nextStart=nextStart;
     }
-    d.recent=d.sessions[0].recent;d.state=d.sessions.some(s=>state(s)==='opened')?'opened':state(d.sessions[0]);
+    d.recent=d.sessions[0].recent;d.state=state(d.sessions[0])==='denied'?'denied':d.sessions.some(s=>state(s)==='opened')?'opened':state(d.sessions[0]);
 }
 notices.sort((a,b)=>(Number.isFinite(b.time)?b.time:Infinity)-(Number.isFinite(a.time)?a.time:Infinity));
 $('total-devices').textContent=nf.format(allDevices.size);$('total-sessions').textContent=nf.format(sessions.size);
@@ -462,10 +479,10 @@ function filterReport(keepSelection=false){
     for(const d of allDevices.values()){
         const deviceMatch=!key || [d.deviceId,d.serial,d.model].some(v=>norm(v).includes(key));
         const hits=d.sessions.filter(s=>{
-            const start=s.start ?? Math.min(s.end ?? Infinity,s.items[s.items.length-1]?.time ?? Infinity,s.transfers[s.transfers.length-1]?.time ?? Infinity,s.commands[s.commands.length-1]?.time ?? Infinity);
-            const end=s.end ?? (s.nextStart!=null?s.nextStart-1:Number.isFinite(reportTime)?reportTime:Infinity);
+            const start=s.start ?? Math.min(s.end ?? Infinity,s.items[s.items.length-1]?.time ?? Infinity,s.transfers[s.transfers.length-1]?.time ?? Infinity,s.commands[s.commands.length-1]?.time ?? Infinity,s.denials?.[0]?.time ?? Infinity);
+            const end=s.denialOnly?s.denialTime:s.end ?? (s.nextStart!=null?s.nextStart-1:Number.isFinite(reportTime)?reportTime:Infinity);
             const matches=e=>e.time>=lower && e.time<=upper && fileMatches(e);
-            return lower<=upper && start<=upper && end>=lower && (deviceMatch || fileRows(s).some(matches) || s.transfers.some(matches) || s.commands.some(matches));
+            return lower<=upper && start<=upper && end>=lower && (deviceMatch || s.denials?.some(e=>e.time>=lower && e.time<=upper && norm(stateNames.denied+' '+e.basis).includes(key)) || fileRows(s).some(matches) || s.transfers.some(matches) || s.commands.some(matches));
         });
         if(hits.length)visible.push({device:d,hits,deviceMatch});
     }
@@ -504,8 +521,9 @@ function drawSessions(){
     const body=$('sessions').tBodies[0];body.replaceChildren();
     const rows=paged(v.hits,'session');if(!rows.some(s=>s.key===selectedSession)){selectedSession=rows[0]?.key || '';page.file=0}
     for(const s of rows){
-        const tr=createRow(body,s.key===selectedSession,formatTime(s.start),()=>{pinnedDevice=pinnedSession=true;selectedSession=s.key;page.file=0;drawSessions()});
-        if(s.start===null)tr.firstChild.append(el('div','В доступных журналах нет начала сеанса','small'));
+        const tr=createRow(body,s.key===selectedSession,formatTime(s.start ?? s.denials?.[0]?.time),()=>{pinnedDevice=pinnedSession=true;selectedSession=s.key;page.file=0;drawSessions()});
+        if(s.start===null)tr.firstChild.append(el('div',s.denials?.length?'Время регистрации запрета':'В доступных журналах нет начала сеанса','small'));
+        else if(s.denialOnly)tr.firstChild.append(el('div',s.pnpArrival?'Подключение по данным PnP':'Время регистрации запрета','small'));
         else if(s.observed)tr.firstChild.append(el('div','Уже обнаружен при сверке','small'));
         const endCell=cell(tr,s.unknown || s.nextStart!=null?'Не зафиксировано':s.end===null?'—':formatTime(s.end),'time');
         if(!s.unknown && s.endSource==='inventory'){
@@ -513,7 +531,14 @@ function drawSessions(){
             if(Number.isFinite(s.lastSeen) && s.lastSeen<=s.end)
                 endCell.append(el('div','Последнее присутствие: '+formatTime(s.lastSeen),'small'));
         }else if(s.endSource==='kernelPnp')endCell.append(el('div','Событие Windows 1010','small'));
-        const st=cell(tr,badge(state(s)));if(s.unknown)st.append(el('div','Последнее наблюдение: '+formatTime(s.end),'small'));
+        const st=cell(tr,badge(state(s)));
+        if(s.denials?.length){
+            const details=el('details'), title=state(s)==='denied'?'Основание':stateNames.denied;
+            details.append(el('summary',title+' ('+nf.format(s.denials.length)+')'));
+            for(const e of s.denials)details.append(el('div',formatTime(e.time)+' · '+e.basis,'small'));
+            st.append(details);
+        }
+        if(s.unknown)st.append(el('div','Последнее наблюдение: '+formatTime(s.end),'small'));
         else if(s.nextStart!=null)st.append(el('div','Зарегистрировано следующее подключение этого носителя','small'));
         else if(meta.scope==='archive' && s.end===null)st.append(el('div','В выбранном архиве нет конца сеанса','small'));
         cell(tr,volumes(s),'mono');cell(tr,nf.format(fileRows(s).length));

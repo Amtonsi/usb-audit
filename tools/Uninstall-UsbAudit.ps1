@@ -34,7 +34,7 @@ $store = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Loca
 $winPS = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
 $collector = 'LocalUsbAuditCollector'
 $maintenance = 'LocalUsbAuditMaintenance'
-$allowedFiles = @('Access.ps1','ArchiveAudit.ps1','Check.ps1','Collector.ps1','DestinationAudit.ps1',
+$allowedFiles = @('Access.ps1','ArchiveAudit.ps1','Check.ps1','Collector.ps1','DestinationAudit.ps1','DeviceDenial.ps1','denial-sources.json',
     'Install.ps1','Maintenance.ps1','Report.ps1','TransferAudit.ps1','viewer.html',
     'KernelFileTrace.cs','KernelTransferMatcher.cs','Finalize-UsbAuditReport.ps1','destinations.json','installation.json','installation.json.tmp','setup.lock')
 

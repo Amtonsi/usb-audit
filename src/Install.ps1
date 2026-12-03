@@ -14,7 +14,7 @@ if ($PSVersionTable.PSEdition -ne 'Desktop' -or ![Environment]::Is64BitProcess) 
 . (Join-Path $PSScriptRoot 'Access.ps1')
 . (Join-Path $PSScriptRoot 'ArchiveAudit.ps1')
 . (Join-Path $PSScriptRoot 'DestinationAudit.ps1')
-$sourceFiles = 'ArchiveAudit.ps1','DestinationAudit.ps1','TransferAudit.ps1','Access.ps1','Collector.ps1','Report.ps1','viewer.html','Maintenance.ps1','Check.ps1','Install.ps1','KernelFileTrace.cs','KernelTransferMatcher.cs'
+$sourceFiles = 'ArchiveAudit.ps1','DeviceDenial.ps1','DestinationAudit.ps1','TransferAudit.ps1','Access.ps1','Collector.ps1','Report.ps1','viewer.html','Maintenance.ps1','Check.ps1','Install.ps1','KernelFileTrace.cs','KernelTransferMatcher.cs'
 foreach ($name in $sourceFiles) {
     $inputFile = Join-Path $PSScriptRoot $name
     if (!(Test-Path -LiteralPath $inputFile -PathType Leaf)) { throw "В комплекте отсутствует $name" }
@@ -295,7 +295,9 @@ try {
         }
     } finally { $eventLog.Dispose() }
     foreach ($id in '0CCE9245','0CCE9248') {
-        & "$env:SystemRoot\System32\auditpol.exe" /set "/subcategory:{$id-69AE-11D9-BED3-505054503030}" /success:enable | Out-Host
+        $flags=@('/success:enable')
+        if ($id -eq '0CCE9245') { $flags+='/failure:enable' }
+        & "$env:SystemRoot\System32\auditpol.exe" /set "/subcategory:{$id-69AE-11D9-BED3-505054503030}" @flags | Out-Host
         if ($LASTEXITCODE -ne 0) { throw "Не удалось включить аудит $id." }
     }
     # Файловый аудит действует на объекты с подходящими SACL. Отказы нужны для 4656

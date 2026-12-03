@@ -5,6 +5,15 @@ $source=Join-Path $PSScriptRoot '..\tools\Uninstall-UsbAudit.ps1'
 $tokens=$null; $errors=$null
 $ast=[Management.Automation.Language.Parser]::ParseFile($source,[ref]$tokens,[ref]$errors)
 if ($errors.Count) { throw $errors[0].Message }
+# Сверяем состав установщика с разрешённым набором удаления после обновления ПО.
+$allow=$ast.Find({param($n) $n -is [Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$allowedFiles'},$true)
+. ([scriptblock]::Create($allow.Extent.Text))
+$installer=[IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\src\Install.ps1'))
+$files=[regex]::Match($installer,"(?m)^\x24sourceFiles = (.+)$").Groups[1].Value
+if (!$files) { throw 'Не найден набор устанавливаемых файлов' }
+foreach ($name in @([regex]::Matches($files,"'([^']+)'") | ForEach-Object { $_.Groups[1].Value }) + 'denial-sources.json') {
+    if ($name -notin $allowedFiles) { throw "Сценарий удаления не учитывает $name" }
+}
 function Import-RemovalFunction([string]$Name) {
     $fn=$ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $Name},$true)
     [scriptblock]::Create($fn.Extent.Text)

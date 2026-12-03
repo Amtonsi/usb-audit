@@ -17,6 +17,20 @@ try{
     if(document.title==='Архив'){
         check(rows('devices')===0 && rows('archives')===1,'Действия с архивами без носителей');
         check(!$('archive-scope-note').hidden && $('outgoing').hidden,'Отдельный архив');
+    }else if(meta.scope==='denials'){
+        find('DENIED-ID');
+        check(rows('devices')===1 && rows('sessions')===1,'Отдельная попытка без тома');
+        const history=$('sessions').tBodies[0].rows[0];
+        check(history.cells[2].textContent.includes('Доступ к СНИ запрещён') &&
+              history.cells[0].textContent.includes('Время регистрации запрета') &&
+              history.cells[2].querySelectorAll('details div').length===1,'Статус, время и устранение повтора');
+        check($('serial').textContent==='S-42' && $('device-id').textContent==='DENIED-ID','ID и серийный номер');
+        find('PARTIAL-ARCHIVE');
+        check(rows('sessions')===1 && $('sessions').tBodies[0].textContent.includes('Время регистрации запрета'),
+              'Архив сохранил отказ без записи о начале сеанса');
+        find('DENIED-ATTACHED');
+        check(rows('sessions')===1 && $('sessions').tBodies[0].textContent.includes('Извлечён') &&
+              $('sessions').tBodies[0].textContent.includes('Доступ к СНИ запрещён'),'Запрет сохранён после извлечения');
     }else if(meta.scope==='reconnected'){
         find('SERIAL-A');
         check($('devices').tBodies[0].rows[0].cells[5].textContent==='Извлечён','Старый сеанс скрывает подтверждённое извлечение');
@@ -274,6 +288,12 @@ def main():
         render(browser, folder, [prior, write, dict(prior, type="disconnect", time="2026-11-24T09:00:00Z"),
                                  unrelated, dict(unrelated, type="file", path=r"G:\чужой.txt", accessMask="0x2"),
                                  dict(unrelated, type="disconnect", time="2026-11-25T08:15:00Z"), *empty], "history")
+        denied = dict(type="deviceDenied", time="2026-11-24T08:01:00Z", standalone=True,
+                      deviceId="DENIED-ID", serial="S-42", session="attempt", basis="Security 6423", evidenceKey="Security/1")
+        attached = dict(current, deviceId="DENIED-ATTACHED")
+        render(browser, folder, [denied, dict(denied), dict(denied, deviceId="PARTIAL-ARCHIVE", standalone=False, session="partial", evidenceKey="archive/3"), attached, dict(denied, **{"session": attached["session"],
+               "deviceId": attached["deviceId"], "standalone": False, "evidenceKey": "Security/2"}),
+               dict(attached, type="disconnect", time="2026-11-24T09:00:00Z")], "denials")
         render(browser, folder, [legacy, read, current, transfer, other, dict(transfer), observed, dict(observed), possible,
                                  archive, dict(archive), *archive_more, *file_changes, inbound, dict(inbound), recreated, probable,
                                  kernel, kernel_only, usb_write, overwrite_notice, overwrite], "all")

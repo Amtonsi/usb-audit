@@ -10,6 +10,7 @@ $checkpoint = Join-Path $root 'State\collector.json'
 $utf8 = New-Object Text.UTF8Encoding($false)
 . (Join-Path $PSScriptRoot 'TransferAudit.ps1')
 . (Join-Path $PSScriptRoot 'ArchiveAudit.ps1')
+. (Join-Path $PSScriptRoot 'DeviceDenial.ps1')
 
 # Сборщик открывает существующий файл журнала с правом добавления строк.
 # Обычная запись через FileStream может потребовать также право менять прежнее содержимое.
@@ -64,6 +65,10 @@ public static class UsbAuditNative {
     public static void ReplaceState(string temporary, string destination) {
         if (!MoveFileEx(temporary,destination,1|8))
             throw new Win32Exception(Marshal.GetLastWin32Error());
+    }
+    public static int ProbeRoot(string path) {
+        using(var h=CreateFile(path,1,7,IntPtr.Zero,3,0x02000000,IntPtr.Zero))
+            return h.IsInvalid ? Marshal.GetLastWin32Error() : 0;
     }
     public static string NtName(string alias) {
         var value = new StringBuilder(32768);
@@ -237,9 +242,14 @@ function Get-UsbSnapshot {
         if ($disk.InterfaceType -ne 'USB' -and $id -notlike 'USBSTOR\*' -and ![UsbAuditNative]::IsUsb($id)) { continue }
         $serial = ([string]$disk.SerialNumber).Trim()
         if (!$serial) { $serial = $null }
+        try { $volumes=@(Get-DiskVolumes $disk) }
+        catch {
+            $volumes=@()
+            Add-Notice ('disk-volumes/'+$id) ('Не удалось получить тома USB-диска '+$id+': '+$_.Exception.Message)
+        }
         $result[$id] = [pscustomobject]@{
             deviceId=$id; serial=$serial; model=[string]$disk.Model
-            volumes=@(Get-DiskVolumes $disk)
+            volumes=$volumes
         }
     }
     return $result
@@ -325,6 +335,8 @@ function Refresh-Inventory($Snapshot, $Signals, [datetime]$Now) {
                 start=Get-UtcText $start; end=$null; lastSeen=Get-UtcText $Now; firstAbsent=$null; removalSignal=$null
                 observedOnly=($start -eq $Now); volumes=$device.volumes; bindings=@()}
             foreach ($path in $paths) { $s.bindings+= [pscustomobject]@{path=$path;start=$s.start;end=$null} }
+            $node=Get-ItemProperty -LiteralPath ('HKLM:\SYSTEM\CurrentControlSet\Enum\'+$id) -ErrorAction SilentlyContinue
+            $s | Add-Member NoteProperty uniqueInstance (([int]$node.Capabilities -band 16) -ne 0)
             $state.sessions+= $s
             Add-SessionRecord 'connect' $start $s
         } else {
@@ -351,6 +363,7 @@ function Refresh-Inventory($Snapshot, $Signals, [datetime]$Now) {
             $s.lastSeen=Get-UtcText $Now
             if ($changed) { New-Entry 'status' $Now @{kind='volumes';session=$s.session;volumes=$s.volumes;message='Изменились точки подключения тома.'} }
         }
+        Test-UsbVolumeAccess $s $Now
     }
 }
 
@@ -499,7 +512,7 @@ function Import-SecurityEvents([datetime]$Through) {
     }
     if ($state.cursor -ge $latest.id) { Complete-TransferObservations $Through; return }
     $range="(EventRecordID > $($state.cursor)) and (EventRecordID <= $($latest.id))"
-    $query="*[System[((EventID=4663 and Task=12812) or ((EventID=4656 or EventID=4663) and Task=12800) or EventID=6416) and $range]]"
+    $query="*[System[(((EventID=4663 or (EventID=4656 and band(Keywords,4503599627370496))) and Task=12812) or ((EventID=4656 or EventID=4663) and Task=12800) or EventID=6416 or EventID=6423) and $range]]"
     $reader=New-SecurityReader $query $false
     $unmapped=0
     try {
@@ -520,7 +533,9 @@ function Import-SecurityEvents([datetime]$Through) {
                 if ($record.Task -eq 12800) {
                     $archive=ConvertFrom-ArchiveSecurityEvent -EventId $record.Id -Fields $fields -Denied $denied -ArchiveDirectory (Join-Path $root 'Data\Archive')
                 }
-                if ($record.Id -eq 6416) {
+                if ($record.Id -eq 6423 -or ($record.Id -eq 4656 -and !$archive -and $denied -and $record.Task -in 12800,12812)) {
+                    Add-WindowsDeviceDenial $record $fields $date $denied
+                } elseif ($record.Id -eq 6416) {
                     # Если носитель извлекли до обнаружения его томов, фиксируем распознавание Windows.
                     # Серийный номер и связь с файловыми операциями указываем только по данным СНИ.
                     $id=[string]$fields.DeviceId
@@ -611,6 +626,9 @@ try {
         if ($state.version -ne 1) { throw 'Unsupported collector state version.' }
         Publish-Pending
     }
+    try { Initialize-DenialSources }
+    catch { Add-Notice 'denial-config' ('Ошибка настройки источников запрета: '+$_.Exception.Message) }
+    $lastDenialRead=[datetime]::MinValue
     Initialize-TransferQueue
     $script:volumeWatches=@{}
     $script:transferFolders=@()
@@ -685,6 +703,10 @@ try {
                 }
                 Add-Notice 'inventory-error' ('Ошибка опроса USB-устройств: '+$_.Exception.Message)
             }
+        }
+        if ($script:denialRules.Count -and ($now-$lastDenialRead).TotalSeconds -ge 5) {
+            Read-DenialSources
+            $lastDenialRead=$now
         }
         Update-VolumeChangeWatchers $now
         Update-KernelTransferObserver $now

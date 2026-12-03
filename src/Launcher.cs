@@ -17,15 +17,15 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using System.Xml;
 
-[assembly: AssemblyVersion("1.2.5.0")]
-[assembly: AssemblyFileVersion("1.2.5.0")]
+[assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyFileVersion("1.3.0.0")]
 
 internal static class UsbAudit
 {
     internal static readonly string[] Files = {
         "Access.ps1", "Collector.ps1", "Install.ps1", "Report.ps1",
         "viewer.html", "Maintenance.ps1", "Check.ps1",
-        "ArchiveAudit.ps1", "TransferAudit.ps1", "DestinationAudit.ps1",
+        "ArchiveAudit.ps1", "DeviceDenial.ps1", "TransferAudit.ps1", "DestinationAudit.ps1",
         "KernelFileTrace.cs", "KernelTransferMatcher.cs"
     };
     internal static readonly string ProgramRoot = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
