@@ -68,16 +68,19 @@ function Test-UsbDiskInstance([string]$Id,[string]$ClassId,[string]$CompatibleId
     return ($ClassId -eq '{4d36e967-e325-11ce-bfc1-08002be10318}' -and [UsbAuditNative]::IsUsb($Id))
 }
 
-function Add-WindowsDeviceDenial($Record,$Fields,[datetime]$Date,[bool]$Failure) {
-    $key='Security/'+$state.logEpoch+'/'+$Record.RecordId
+function Add-WindowsDeviceDenial($Record,$Fields,[datetime]$Date,[bool]$Failure,[string]$Epoch=$state.logEpoch) {
+    $key='Security/'+$Epoch+'/'+$Record.RecordId
     if ($Record.Id -eq 6423) {
         if (Test-UsbDiskInstance $Fields.DeviceId $Fields.ClassId $Fields.CompatibleIds) {
             Add-UsbDenial $Fields.DeviceId $Date 'Windows Security 6423 · политика запретила установку устройства' $key $Fields.DeviceDescription $null $null
         }
     } elseif ($Record.Id -eq 4656 -and $Record.Task -in 12800,12812 -and $Failure -and
             $Fields.ObjectType -eq 'File' -and $Fields.ObjectName -and $Fields.AccessMask) {
-        $mask=[Convert]::ToUInt32($Fields.AccessMask,16)
+        $mask=ConvertFrom-AuditHex $Fields.AccessMask
         if (!($mask -band 1)) { return }
+        # AccessMask перечисляет запрошенные права. Для смешанного запроса
+        # проверяем, что Windows отклонила само право чтения списка каталога.
+        if ($mask -ne 1 -and $Fields.AccessReason -notmatch '(?:^|\s)%%4416\s*:\s*%%1802(?:\s|$)') { return }
         $path=$Fields.ObjectName.TrimEnd('\')
         if ($path.StartsWith('\??\')) { $path='\\?\'+$path.Substring(4) }
         if ($path -match '^\\\\\?\\[A-Z]:') { $path=$path.Substring(4) }
@@ -89,30 +92,15 @@ function Add-WindowsDeviceDenial($Record,$Fields,[datetime]$Date,[bool]$Failure)
     }
 }
 
-function Test-UsbVolumeAccess($Session,[datetime]$Date) {
-    # Только открываем корень для просмотра списка. Файлы не читаем. Проверяем каждый новый том один раз.
-    if (!$Session.PSObject.Properties['probedVolumes']) { $Session | Add-Member NoteProperty probedVolumes @() }
-    foreach ($volume in $Session.volumes) {
-        $rootPath=$volume.paths | Where-Object { $_ -match '^\\\\\?\\Volume\{[a-fA-F0-9-]+\}\\?$' } | Select-Object -First 1
-        # Иногда Windows сообщает букву, но отказывает в получении имени тома GUID.
-        if (!$rootPath -and $volume.letter -match '^[A-Z]:$') { $rootPath=$volume.letter+'\' }
-        if (!$rootPath -or $rootPath -in $Session.probedVolumes) { continue }
-        $code=[UsbAuditNative]::ProbeRoot($rootPath.TrimEnd('\')+'\')
-        if ($code -notin 0,5,1260) { continue }
-        $Session.probedVolumes+= $rootPath
-        if ($code) {
-            Add-UsbDenial $Session.deviceId $Date "Windows · отказ при открытии корня тома $rootPath для чтения от имени сборщика (код $code)" ('probe/'+$Session.session+'/'+$rootPath) $null $null $Session
-        }
-    }
-}
-
 # Администратор задаёт точные канал, издателя, код запрета и поля XML в защищённом каталоге App.
 # Число в селекторе обозначает индекс неназванного EventData/Data, начиная с нуля.
 function Get-DenialField($Nodes,$Selector) {
     if ($null -eq $Selector) { return }
     if ([string]$Selector -match '^\d+$') {
-        $index=[int]$Selector
-        if ($index -lt $Nodes.Count) { return $Nodes[$index].InnerText }
+        $index=0
+        if ([int]::TryParse([string]$Selector,[ref]$index) -and $index -lt $Nodes.Count) {
+            return $Nodes[$index].InnerText
+        }
     } else {
         foreach ($node in $Nodes) { if ($node.GetAttribute('Name') -ceq $Selector) { return $node.InnerText } }
     }
@@ -120,7 +108,12 @@ function Get-DenialField($Nodes,$Selector) {
 
 function Import-DenialRecord($Rule,$Record) {
     if ($Record.ProviderName -ne $Rule.provider -or $Record.Id -ne $Rule.eventId -or $Record.LogName -ne $Rule.channel) { return }
-    $xml=[xml]$Record.ToXml()
+    $xml=[xml]::new()
+    try { $xml.LoadXml($Record.ToXml()) }
+    catch [Xml.XmlException] {
+        Add-Notice ('denial-xml/'+$Rule.provider) ('Пропущена запись '+$Record.RecordId+' источника запретов '+$Rule.channel+': повреждён XML события.')
+        return
+    }
     $nodes=@($xml.SelectNodes("/*[local-name()='Event']/*[local-name()='EventData']/*[local-name()='Data']"))
     $id=([string](Get-DenialField $nodes $Rule.deviceField)).Trim()
     $date=$Record.TimeCreated.ToUniversalTime()

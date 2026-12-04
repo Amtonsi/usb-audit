@@ -17,6 +17,7 @@ const file=path.join(data,'Active','events.jsonl');
 const directory=path.join(env.LOCALAPPDATA,'LocalUsbAudit','Reports');
 const report=path.join(directory,'USB-Audit.html');
 const signal=path.join(directory,'USB-Audit-status.css');
+const health=path.join(data,'collector.health');
 const profile=path.join(temp,'browser');
 const downloads=path.join(temp,'downloads');
 const browser=[path.join(process.env.PROGRAMFILES,'Google/Chrome/Application/chrome.exe'),
@@ -36,11 +37,12 @@ async function stop(child){
     if(!child || child.exitCode!==null || child.signalCode!==null)return;
     const ended=once(child,'exit');child.kill();await ended;
 }
-let worker,chrome,locker,ws;
+let worker,chrome,locker,ws,collectorTimer;
 try {
     await Promise.all([path.join(data,'Active'),path.join(data,'Archive'),downloads].map(d=>fs.mkdir(d,{recursive:true})));
     const event={type:'connect',deviceId:'TEST',session:'test',time:new Date().toISOString()};
     await fs.writeFile(file,JSON.stringify(event)+'\n','utf8');
+    await fs.writeFile(health,'');
     worker=spawn('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',script,'-Watch'],
         {env,stdio:'ignore',windowsHide:true});
     await until('Свежий HTML и метка',()=>existsSync(signal)&&existsSync(report));
@@ -73,6 +75,14 @@ try {
         console.error(await evaluate("({state:document.getElementById('live-state')?.textContent,hidden:document.hidden,href:location.href,liveUri:meta.liveUri,generation:meta.generation})"),await fs.readFile(signal,'utf8'));
         throw error;
     }
+    const stale = new Date(Date.now()-90000);
+    await fs.utimes(health,stale,stale);
+    await until('Остановка сборщика показана во вкладке',()=>evaluate("document.getElementById('live-state')?.textContent.includes('Сборщик не подтверждает работу')"));
+    assert.equal(before,(await fs.stat(report)).mtimeMs,'Остановка сборщика перезаписала старый отчёт');
+    const touchHealth=()=>fs.utimes(health,new Date(),new Date());
+    await touchHealth();
+    await until('Возобновление сбора показано во вкладке',()=>evaluate(enabled));
+    collectorTimer=setInterval(()=>{void touchHealth();},10000);
     await delay(5400);assert.equal(before,(await fs.stat(report)).mtimeMs,'Пустой цикл перезаписал HTML');
     await evaluate("document.getElementById('file-mode').value='all';filterReport(true)");
     // Программа чтения может на время запретить атомарную замену файла метки.
@@ -144,6 +154,7 @@ try {
     console.log('Проверено: '+names.join('; '));
     await command('Browser.close');
 } finally {
+    clearInterval(collectorTimer);
     ws?.close();await stop(locker);await stop(chrome);await stop(worker);
     await fs.rm(temp,{recursive:true,force:true,maxRetries:5,retryDelay:300});
 }

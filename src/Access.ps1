@@ -4,6 +4,7 @@ $store = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Loca
 $data = Join-Path $store 'Data'
 $active = Join-Path $data 'Active\events.jsonl'
 $archives = Join-Path $data 'Archive'
+$collectorHealth = Join-Path $data 'collector.health'
 $stage = Join-Path $store 'Maintenance'
 $requestFile = Join-Path $stage 'request.json'
 $responseFile = Join-Path $stage 'result.json'
@@ -138,6 +139,11 @@ function Get-FileRules($Config, [switch]$WritableLog) {
     # Сборщик может читать активный журнал и только дописывать в его конец.
     if ($WritableLog) { $sddl += "(A;;0x12008d;;;$($Config.taskSid))" }
     return $sddl
+}
+
+function Get-CollectorHealthRules($Config) {
+    # Сборщик может менять только атрибуты существующей метки состояния.
+    return (Get-FileRules $Config) + "(A;;0x100180;;;$($Config.taskSid))"
 }
 
 function Enter-FileLock([string]$Path, [int]$Seconds = 30) {

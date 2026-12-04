@@ -60,3 +60,166 @@ try {
     $base.Delete()
 }
 Write-Output 'Проверки аудита архивов пройдены.'
+
+
+# После очистки Application номер может совпасть со старым курсором.
+$root='C:\example'
+$since=[datetime]::UtcNow.AddMinutes(-5)
+$original=[datetime]::UtcNow.AddMinutes(-1)
+$state=[pscustomobject]@{baselineSince=$since.ToString('o');archiveUiCursor=10L;archiveUiCursorTime=$original.ToString('o')}
+$script:uiRecords=[Collections.Generic.List[object]]::new()
+function Add-Notice { param($Key,$Message) }
+function New-Entry { param($Type,$Time,$Fields) $script:uiRecords.Add($Fields) }
+$script:fixtureEvents=@()
+function New-ArchiveFixtureRecord($id,$time,$eventId=0) {
+    $entry=[pscustomobject]@{RecordId=$id;TimeCreated=$time;Id=$eventId;Properties=@([pscustomobject]@{Value=$name});UserId=$null}
+    $entry | Add-Member ScriptMethod Dispose {}
+    $entry
+}
+function New-ArchiveEventReader([string]$XPath,[bool]$Reverse) {
+    $queue=[Collections.Generic.Queue[object]]::new()
+    if ($XPath -eq '*') {
+        if ($script:fixtureEvents.Count) { $queue.Enqueue($script:fixtureEvents[-1]) }
+    } elseif ($XPath -match '^.\[System\[EventRecordID\s*=\s*(\d+)') {
+        $id=[long]$Matches[1]
+        foreach ($event in $script:fixtureEvents) { if ($event.RecordId -eq $id) { $queue.Enqueue($event) } }
+    } elseif ($XPath -match 'EventRecordID > (\d+)') {
+        $after=[long]$Matches[1]
+        foreach ($event in $script:fixtureEvents) { if ($event.RecordId -gt $after -and $event.Id -ge 4101) { $queue.Enqueue($event) } }
+    } else { throw "Unexpected query: $XPath" }
+    $reader=[pscustomobject]@{queue=$queue}
+    $reader | Add-Member ScriptMethod ReadEvent { if ($this.queue.Count) { $this.queue.Dequeue() } }
+    $reader | Add-Member ScriptMethod Dispose {}
+    $reader
+}
+$script:fixtureEvents=@((New-ArchiveFixtureRecord 4 ($original.AddSeconds(30)) 4102),
+    (New-ArchiveFixtureRecord 10 ($original.AddSeconds(31))))
+$null=Read-UsbArchiveInterfaceEvents
+Assert-True ($script:uiRecords.Count -eq 1 -and $script:uiRecords[0].recordId -eq 4) 'запись после очистки и повторного номера Application'
+$null=Read-UsbArchiveInterfaceEvents
+Assert-True ($script:uiRecords.Count -eq 1) 'обновление курсора Application без повторной записи'
+
+# Журнал мог успеть перерасти прежний курсор до возобновления сбора.
+$state.archiveUiCursorTime=$original.ToString('o')
+$script:uiRecords.Clear()
+$script:fixtureEvents+=New-ArchiveFixtureRecord 11 ($original.AddSeconds(32))
+$null=Read-UsbArchiveInterfaceEvents
+Assert-True ($script:uiRecords.Count -eq 1 -and $state.archiveUiCursor -eq 11) 'сброс курсора Application после его повторного использования'
+
+
+# Выполняем штатную ротацию на NTFS, имитируя права без изменения политик Windows.
+$repo=Split-Path $PSScriptRoot
+$tokens=$null; $errors=$null
+$maintenanceAst=[Management.Automation.Language.Parser]::ParseFile((Join-Path $repo 'src\Maintenance.ps1'),[ref]$tokens,[ref]$errors)
+if ($errors) { throw $errors[0] }
+foreach ($name in 'Read-Message','Read-Tolerant','Save-Message','Publish-UsbArchive','Invoke-Worker','Copy-ArchiveRemainder','Complete-ArchiveCutover','Complete-ArchiveBeforeDeletion') {
+    $definition=$maintenanceAst.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name},$true)
+    if ($definition) { . ([scriptblock]::Create($definition.Extent.Text)) }
+}
+function Set-GuardedFile([string]$Path,[string]$Sddl) {
+    if (![IO.File]::Exists($Path)) { [IO.File]::WriteAllBytes($Path,[byte[]]@()) }
+}
+function Set-ArchiveAuditRule([string]$Path) {}
+$base=Join-Path ([IO.Path]::GetTempPath()) ('UsbAudit-Rotation-'+[guid]::NewGuid().ToString('N'))
+$data=Join-Path $base 'Data'
+$active=Join-Path $data 'Active\events.jsonl'
+$archiveFolder=Join-Path $data 'Archive'
+$archives=$archiveFolder
+$stage=Join-Path $base 'Maintenance'
+$lockFile=Join-Path $stage 'journal.lock'
+$snapshot=Join-Path $base 'report.html'
+$meta=Join-Path $stage 'fixture-settings.json'
+$requestFile=Join-Path $stage 'fixture-request.json'
+$responseFile=Join-Path $stage 'fixture-response.json'
+$workerLock=Join-Path $stage 'worker.lock'
+$intentFile=Join-Path $stage 'fixture-intent.json'
+$failedArchive=Join-Path $archives 'usb-20261204T000000Z-0123456789abcdef0123456789abcdef.jsonl'
+$target=Join-Path $archives 'usb-20261204T000001Z-fedcba9876543210fedcba9876543210.jsonl'
+$legacy=Join-Path $archives 'usb-20261204T000002Z-0123456789abcdef0123456789abcdef.jsonl'
+$pending=Join-Path $stage ((Split-Path $legacy -Leaf)+'.pending')
+$history='{"type":"status","uid":"rotation-qa","time":"2026-12-04T00:00:00Z","message":"Before rotation"}'
+$config=@{readersSid='S-1-5-32-545';custodianSid='S-1-5-32-544';taskSid='S-1-5-19'}
+try {
+    foreach ($directory in (Split-Path $active),$archives,$stage) { [void][IO.Directory]::CreateDirectory($directory) }
+    [IO.File]::WriteAllText($active,$history)
+    [IO.File]::WriteAllBytes($lockFile,[byte[]]@())
+    $reader=[IO.File]::Open($active,'Open','Read','ReadWrite')
+    $blocked=$false
+    try { Publish-UsbArchive $failedArchive $config }
+    catch [IO.IOException] { $blocked=$true }
+    finally { $reader.Dispose() }
+    Assert-True ($blocked -and [IO.File]::ReadAllText($active) -ceq $history -and
+        [IO.File]::ReadAllText($failedArchive) -ceq $history) 'сбой замены сохраняет старый журнал и опубликованный архив'
+    $tail=[Environment]::NewLine+$history.Replace('rotation-qa','after-cutover-qa')
+    [IO.File]::AppendAllText($active,$tail)
+    $identity='S-1-5-18'
+    $archivePattern='\Ausb-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{32}\.jsonl\z'
+    [IO.File]::WriteAllText($meta,($config | ConvertTo-Json -Compress))
+    [IO.File]::WriteAllText($requestFile,(@{id='0123456789abcdef0123456789abcdef';action='Rotate';archive=(Split-Path $failedArchive -Leaf)} | ConvertTo-Json -Compress))
+    [IO.File]::WriteAllBytes($workerLock,[byte[]]@())
+    [IO.File]::WriteAllBytes($responseFile,[byte[]]@())
+    function Set-RequestPaths($Settings) {}
+    function Confirm-JobActor($Job,$Settings) {}
+    function Get-CustodianAccount($Settings) { 'QA\Administrator' }
+    function Write-Ops([int]$Id,[string]$Message) {}
+    function Write-ArchiveOperationRecord {}
+    Invoke-Worker
+    $result=Get-Content -LiteralPath $responseFile -Raw | ConvertFrom-Json
+    Assert-True ($result.status -eq 'ok' -and [IO.File]::ReadAllText($active) -ceq $tail -and
+        [IO.File]::ReadAllText($failedArchive) -ceq $history) 'повтор операции завершает ротацию и сохраняет новые записи'
+    [IO.File]::WriteAllBytes($responseFile,[byte[]]@())
+    Invoke-Worker
+    $result=Get-Content -LiteralPath $responseFile -Raw | ConvertFrom-Json
+    Assert-True ($result.status -eq 'ok' -and [IO.File]::ReadAllText($active) -ceq $tail) 'повтор после замены не трогает новые записи'
+    [IO.File]::Delete($failedArchive)
+    [IO.File]::WriteAllText($active,$history)
+    $reader=[IO.File]::Open($active,'Open','Read','ReadWrite')
+    try { Publish-UsbArchive $failedArchive $config; throw 'Активный журнал должен быть занят.' }
+    catch [IO.IOException] {}
+    finally { $reader.Dispose() }
+    [IO.File]::WriteAllText($active,$tail)
+    $rejected=$false
+    try { Publish-UsbArchive $target $config }
+    catch { $rejected=$_.Exception.Message -like '*Журнал сохранён*' }
+    Assert-True ($rejected -and ![IO.File]::Exists($target) -and [IO.File]::ReadAllText($active) -ceq $tail) 'активный файл с другим содержимым сохранён'
+    [IO.File]::WriteAllText($active,$history+$tail)
+    Publish-UsbArchive $target $config
+    Assert-True ((Get-Item -LiteralPath $active).Length -eq 0 -and [IO.File]::ReadAllText($target) -ceq $tail -and
+        [IO.File]::ReadAllText($failedArchive) -ceq $history) 'запрос с новым номером не дублирует записи закрываемого архива'
+    [IO.File]::WriteAllText($pending,$history.Replace('rotation-qa','legacy-qa'))
+    Restore-UsbPendingArchives $config
+    Assert-True (![IO.File]::Exists($pending) -and [IO.File]::Exists($legacy)) 'возврат архива предыдущей версии'
+    & (Join-Path $repo 'src\Report.ps1') -DataRoot $data -OutputPath $snapshot -NoOpen -RequireComplete | Out-Null
+    $logs=@(foreach ($block in [regex]::Matches([IO.File]::ReadAllText($snapshot),'class="log-source"[^>]*>([^<]*)</script>')) {
+        [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($block.Groups[1].Value))
+    })
+    Assert-True (($logs -contains $history) -and ($logs -contains $history.Replace('rotation-qa','legacy-qa'))) 'оба журнала в полном отчёте'
+    # Ответственный удаляет опубликованный архив до завершения замены активного файла.
+    [IO.File]::Delete($failedArchive)
+    [IO.File]::WriteAllText($active,$history)
+    $reader=[IO.File]::Open($active,'Open','Read','ReadWrite')
+    try { Publish-UsbArchive $failedArchive $config; throw 'Активный журнал должен быть занят.' }
+    catch [IO.IOException] {}
+    finally { $reader.Dispose() }
+    [IO.File]::WriteAllBytes($intentFile,[byte[]]@())
+    [IO.File]::WriteAllText($requestFile,(@{id='22222222222222222222222222222222';action='Delete';archive=(Split-Path $failedArchive -Leaf)} | ConvertTo-Json -Compress))
+    [IO.File]::WriteAllText($active,$tail)
+    Invoke-Worker
+    $result=Get-Content -LiteralPath $responseFile -Raw | ConvertFrom-Json
+    Assert-True ($result.status -eq 'error' -and [IO.File]::Exists($failedArchive) -and
+        [IO.File]::ReadAllText($active) -ceq $tail) 'при несверяемом журнале архив остаётся на месте'
+    [IO.File]::WriteAllText($active,$history+$tail)
+    [IO.File]::WriteAllText($requestFile,(@{id='33333333333333333333333333333333';action='Delete';archive=(Split-Path $failedArchive -Leaf)} | ConvertTo-Json -Compress))
+    Invoke-Worker
+    $result=Get-Content -LiteralPath $responseFile -Raw | ConvertFrom-Json
+    Assert-True ($result.status -eq 'ok' -and ![IO.File]::Exists($failedArchive) -and
+        [IO.File]::ReadAllText($active) -ceq $tail) 'удалённые записи не остаются в активном журнале, новые сохранены'
+} finally {
+    foreach ($file in $snapshot,$active,$failedArchive,$target,$legacy,$pending,$lockFile,
+        $meta,$requestFile,$responseFile,$workerLock,$intentFile,($intentFile+'.tmp'),(Join-Path $stage 'rotation.json'),(Join-Path $stage 'rotation.json.tmp'),
+        (Join-Path $stage 'next.journal'),(Join-Path $stage 'archive-copy.tmp')) { if ([IO.File]::Exists($file)) { [IO.File]::Delete($file) } }
+    foreach ($directory in (Split-Path $active),$archives,$stage,$data,$base) {
+        if ([IO.Directory]::Exists($directory)) { [IO.Directory]::Delete($directory) }
+    }
+}
+Write-Output 'Проверены публикация архива, ошибка замены активного журнала и восстановление прежней истории.'

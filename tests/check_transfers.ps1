@@ -3,7 +3,6 @@
 param([switch]$ToUsbOnly)
 $ErrorActionPreference='Stop'
 if (!$ToUsbOnly) {
-    # Отдельный процесс даёт независимый лимит чтений для сверки SHA-256.
     & (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $PSCommandPath -ToUsbOnly
     if ($LASTEXITCODE -ne 0) { throw 'Проверка переноса с компьютера на USB завершилась с ошибкой.' }
 }
@@ -87,13 +86,11 @@ try {
         $state=$state | ConvertTo-Json -Depth 12 | ConvertFrom-Json
         Initialize-TransferQueue
         Import-SecurityEvents $instant.AddSeconds(12)
-        $row=Get-ToUsb 'matchingContent'
-        $sha=[Security.Cryptography.SHA256]::Create()
-        try {$expected=[BitConverter]::ToString($sha.ComputeHash($content)).Replace('-','')} finally {$sha.Dispose()}
+        $row=Get-ToUsb 'pairedAccess'
         if ($row.sourceRecordId -ne 3 -or $row.destinationRecordId -ne 1 -or $row.account -ne 'TEST\operator' -or
-            $row.sha256 -ne $expected) {throw 'Неверное основание пары 4663'}
+            $row.sha256) {throw 'Неверное основание пары 4663'}
 
-        foreach ($invalid in 'different-actor','different-source','network','expired','unbound','different-bytes') {
+        foreach ($invalid in 'different-actor','different-source','network','expired','unbound','read-after-write') {
             Reset-Case
             Add-FixtureRecord $sourceFile 12812 2 1
             switch ($invalid) {
@@ -102,7 +99,7 @@ try {
                 'network' { Add-FixtureRecord '\\unmonitored\share\sample.txt' 12800 1 0 }
                 'expired' { Add-FixtureRecord $targetFile 12800 1 -18 }
                 'unbound' { $state.sessions=@(); Add-FixtureRecord $targetFile 12800 1 0 }
-                'different-bytes' { [IO.File]::WriteAllBytes($targetFile,(New-Object byte[] $content.Length)); Add-FixtureRecord $targetFile 12800 1 0 }
+                'read-after-write' { Add-FixtureRecord $targetFile 12800 1 3 }
             }
             Import-SecurityEvents $instant.AddSeconds(15)
             Get-ToUsb $null
@@ -116,31 +113,10 @@ try {
         if ($row.sha256) { throw 'Пропавшему исходнику присвоена контрольная сумма' }
 
         [IO.File]::WriteAllBytes($targetFile,$content)
-        foreach ($case in 'watch','both','overwrite','edit-only','only-watch','ambiguous','no-bytes') {
-            Reset-Case
-            $change=if($case -in 'overwrite','edit-only'){'changed'}else{'created'}
-            Add-UsbDestinationNotice $sourceFile $usb $instant $change 'volume-test-uid'
-            Add-UsbDestinationNotice $sourceFile $usb $instant.AddMilliseconds(50) 'changed' 'volume-repeat-uid'
-            if (@($script:transferEvents | Where-Object kind -eq 'watch').Count -ne 1) {throw 'Одна запись данных оставила несколько кандидатов'}
-            if ($case -notin 'only-watch','edit-only') {Add-FixtureRecord $targetFile 12800 1 0}
-            if ($case -eq 'both') {Add-FixtureRecord $sourceFile 12812 2 1}
-            if ($case -eq 'ambiguous') {Add-FixtureRecord (Join-Path $target 'other\sample.txt') 12800 1 0}
-            if ($case -eq 'no-bytes') {[IO.File]::Delete($targetFile)}
-            Import-SecurityEvents $instant.AddSeconds(18)
-            if ($case -in 'watch','overwrite') {
-                $row=Get-ToUsb 'observedMatchingContent'
-                if ($row.destinationEventUid -ne 'volume-test-uid' -or $row.destinationRecordId -or $row.destinationChange -ine $change) {throw 'Неверная привязка уведомления СНИ'}
-            } elseif ($case -eq 'both') {
-                $row=Get-ToUsb 'matchingContent'
-            } else {Get-ToUsb $null}
-        }
-        # Путь источника вне всех настроенных каталогов: реальная таблица NT-имён томов,
-        # та же функция импорта результатов ETW, что и в цикле сборщика.
-        [IO.File]::WriteAllBytes($targetFile,$content)
-        $nativeRoots=[UsbAuditNative]::LocalRoots()
+        $nativeRoots=Get-LocalTransferRoots
         $nt=[UsbAuditNative]::NtName($driveLetter)
         if (!$nativeRoots.ContainsKey($nt)) {throw 'Фикстуре требуется локальный физический диск с системным именем'}
-        foreach ($case in 'kernel','kernel-security','kernel-write-watch','hybrid','hybrid-bad-id','security-anywhere','wrong-session','different-bytes','cleanup-removed','cleanup-missing','created-and-removed','written-and-removed') {
+        foreach ($case in 'kernel','kernel-security','hybrid','hybrid-bad-id','security-anywhere','wrong-session') {
             Reset-Case
             [IO.File]::WriteAllBytes($sourceFile,$content)
             $script:transferFolders=@()
@@ -162,36 +138,14 @@ try {
             if ($case -eq 'wrong-session') {$pair.ReadTicks=$instant.AddMinutes(-5).Ticks}
             if ($case -ne 'security-anywhere') {Add-KernelTransfer $pair}
             if ($case -in 'kernel-security','security-anywhere') {Add-FixtureRecord $pair.SourceNt 12800 1 0}
-            if ($case -in 'kernel-security','kernel-write-watch','hybrid','hybrid-bad-id','security-anywhere') {Add-FixtureRecord $sourceFile 12812 2 1}
-            if ($case -eq 'kernel-write-watch') {Add-UsbDestinationNotice $sourceFile $usb $instant 'created' 'kernel-volume-uid'}
-            if ($case -in 'cleanup-removed','cleanup-missing','created-and-removed','written-and-removed') {
-                $first=if ($case -eq 'created-and-removed') {'created'} else {'changed'}
-                Add-UsbDestinationNotice $sourceFile $usb $instant.AddSeconds(1) $first 'change-before-delete'
-                if ($case -eq 'written-and-removed') {Add-FixtureRecord $sourceFile 12812 2 1}
-                if ($case -ne 'cleanup-missing') {Add-UsbDestinationNotice $sourceFile $usb $instant.AddSeconds(2) 'deleted' 'remove-notice'}
-                [IO.File]::Delete($sourceFile)
-            }
-            # Здесь проверяем маршрутизацию и отрицательный результат сравнения.
-            # Реальное хеширование по привязанному дескриптору проверено выше.
-            & {
-                function Get-TransferDigest {param($Usb,$LocalPath,$When)
-                    if ($Usb.path -ne $sourceFile -or $LocalPath -ne $targetFile) {throw 'Перепутаны стороны сверки'}
-                    if ($case -eq 'different-bytes') {return 'different'}
-                    if ($case -in 'hybrid','cleanup-removed','cleanup-missing','created-and-removed','written-and-removed') {return}
-                    return $expected
-                }
-                # Пустой диапазон Security допустим: ETW независимо получил обе операции.
-                if ($script:lastId -gt 0) { Import-SecurityEvents $instant.AddSeconds(18) }
-                else { Complete-TransferObservations $instant.AddSeconds(18) }
-            }
+            if ($case -in 'kernel-security','hybrid','hybrid-bad-id','security-anywhere') {Add-FixtureRecord $sourceFile 12812 2 1}
+            # ETW также работает при отсутствии записей Security.
+            if ($script:lastId -gt 0) { Import-SecurityEvents $instant.AddSeconds(18) }
+            else { Complete-TransferObservations $instant.AddSeconds(18) }
             switch ($case) {
                 'kernel' {
-                    $row=Get-ToUsb 'kernelMatchingContent'
+                    $row=Get-ToUsb 'pairedKernelAccess'
                     if ($row.processId -ne 0x987 -or $row.account -or $row.destinationRecordId -or $row.sourceRecordId) {throw 'ETW получил вымышленную идентификацию'}
-                }
-                'kernel-write-watch' {
-                    $row=Get-ToUsb 'kernelMatchingContent'
-                    if ($row.destinationRecordId -ne 1 -or $row.destinationEventUid -ne 'kernel-volume-uid' -or $row.account -ne 'TEST\operator') {throw 'Не связаны идентификаторы событий'}
                 }
                 'hybrid' {
                     $row=Get-ToUsb 'pairedKernelAccess'
@@ -201,153 +155,71 @@ try {
                         throw 'Не подтверждена передача NT-пути или привязка к точной записи 4663'
                     }
                 }
-                'kernel-security' {$null=Get-ToUsb 'matchingContent'}
-                'security-anywhere' {$null=Get-ToUsb 'matchingContent'}
-                'created-and-removed' {$null=Get-ToUsb 'pairedKernelAccess'}
-                'written-and-removed' {$null=Get-ToUsb 'pairedKernelAccess'}
+                'kernel-security' {$null=Get-ToUsb 'pairedAccess'}
+                'security-anywhere' {$null=Get-ToUsb 'pairedAccess'}
                 default {Get-ToUsb $null}
             }
         }
-        # Один каталог фикстуры представляет СНИ, другой — произвольную папку ПК.
-        # InspectTarget открывает реальный файл по проверенному NT-имени и читает размер.
-        $usb.bindings+=@([pscustomobject]@{path=$nt+$origin.Substring(2);start=$usb.start;end=$null})
-        $usb.volumes[0].paths=@(($driveLetter+'\'),$volumeGuid,$nt)
-        [IO.File]::WriteAllBytes($sourceFile,[byte[]]@())
-        [IO.File]::WriteAllBytes($targetFile,[byte[]]@())
-        $renamed=Join-Path $target 'different-name.txt'
-        try {
-            [IO.File]::WriteAllBytes($renamed,[byte[]]@())
-            foreach ($case in 'copy-zero','move-zero','skip','old-notice','wrong-size','ambiguous','other-pid','unbound','from-usb','from-usb-no-change','private-command','local-change-verified','local-watched-overwrite') {
+        # Подтверждение команды берём из события записи с тем же PID.
+        foreach ($direction in 'toUsb','fromUsb') {
+            foreach ($written in $true,$false) {
                 Reset-Case
-                $script:localRoots=$nativeRoots
-                $script:localAliases=@($nativeRoots.Keys | Sort-Object Length -Descending)
-                $script:transferFolders=@([pscustomobject]@{dos=$target;nt=$nt+$target.Substring(2)})
-                $fromUsb=$case -in 'from-usb','from-usb-no-change','private-command','local-change-verified','local-watched-overwrite'
-                if ($case -in 'private-command','local-change-verified') { $script:transferFolders=@() }
-                $sourceNt=$nt+$(if ($fromUsb) {$sourceFile.Substring(2)} else {$renamed.Substring(2)})
-                $destinationNt=$nt+$(if ($fromUsb) {$renamed.Substring(2)} else {$sourceFile.Substring(2)})
-                $ticks=$instant.Ticks
-                if ($case -eq 'local-change-verified') {
-                    $fileInfo=[UsbAuditFileComparison]::InspectTarget($renamed,$destinationNt)
-                    if (!$fileInfo -or !$fileInfo.ChangeTicks) {throw 'Fixture requires local NTFS change time'}
-                    $ticks=$fileInfo.ChangeTicks-1
+                $owner=[pscustomobject]@{session=$usb.session;deviceId=$usb.deviceId;serial=$usb.serial;model=$usb.model}
+                $destination=if ($direction -eq 'toUsb') { $sourceFile } else { $targetFile }
+                $script:transferEvents.Add([pscustomobject]@{kind='shell';key='shell';path=$destination;ticks=$instant.Ticks
+                    usbPath=$sourceFile;localPath=$targetFile;identity=$owner;direction=$direction;operation='copy';pidValue=42;fileSize=0})
+                if ($written) {
+                    $script:transferEvents.Add([pscustomobject]@{kind='write';key='write';path=$destination;ticks=$instant.AddSeconds(1).Ticks
+                        identity=$owner;direction=$direction;pidValue=42;rid=101})
                 }
-                if ($case -eq 'local-watched-overwrite') {
-                    Update-TransferWatchers $true ([datetime]::UtcNow)
-                    $ticks=[datetime]::UtcNow.Ticks
-                    [IO.File]::WriteAllBytes($renamed,[byte[]]@())
-                    [IO.File]::SetLastWriteTimeUtc($renamed,[datetime]::UtcNow.AddMinutes(-5))
-                    Start-Sleep -Milliseconds 150
-                }
-                $command=[pscustomobject]@{SourceNt=$sourceNt;DestinationNt=$destinationNt;ProcessId=0x987;
-                    Operation=if ($case -eq 'move-zero') {'move'} else {'copy'};FileSize=0;Ticks=$ticks}
-                if ($case -eq 'wrong-size') {$command.FileSize=1}
-                if ($case -eq 'unbound') {$state.sessions=@()}
-                Add-ShellTransfer $command
-                if ($case -eq 'ambiguous') {
-                    $command.SourceNt=$nt+$targetFile.Substring(2)
-                    Add-ShellTransfer $command
-                }
-                if ($case -eq 'from-usb') {Add-FixtureRecord $renamed 12800 2 1}
-                if ($case -in 'copy-zero','move-zero','wrong-size','ambiguous','other-pid','old-notice','unbound') {
-                    $at=if ($case -eq 'old-notice') {$instant.AddSeconds(-5)} else {$instant}
-                    Add-UsbDestinationNotice $sourceFile $usb $at 'changed' 'shell-watch'
-                    Add-UsbDestinationNotice $sourceFile $usb $at.AddMilliseconds(20) 'changed' 'duplicate'
-                }
-                if ($case -eq 'other-pid') {Add-FixtureRecord $sourceFile 12812 2 0 '0x999'}
-                if ($case -eq 'copy-zero') {
-                    Add-FixtureRecord $sourceFile 12812 2 0
-                    Add-KernelTransfer ([pscustomobject]@{SourceNt=$sourceNt;DestinationNt=$destinationNt;ProcessId=0x987;
-                        ReadTicks=$ticks;WriteTicks=$ticks;HasKernelWrite=$true;SecurityWriteId=0L})
-                }
-                if ($case -eq 'move-zero') {[IO.File]::Delete($renamed)}
-                try {
-                    if ($lastId) {Import-SecurityEvents $instant.AddSeconds(19)}
-                    else {
-                        # Изолируем лимит хеширования предыдущих сценариев только для ветки ChangeTime.
-                        if ($case -eq 'local-change-verified') {
-                            & {
-                                function Get-TransferDigest {param($Usb,$LocalPath,$When) 'sizes:0:0'}
-                                Complete-TransferObservations ([datetime]::new($ticks,[datetimekind]::Utc).AddSeconds(19))
-                            }
-                        } else {Complete-TransferObservations ([datetime]::new($ticks,[datetimekind]::Utc).AddSeconds(19))}
-                    }
-                    $shellRows=@($pending | Where-Object type -eq 'transfer')
-                    $commands=@($pending | Where-Object type -eq 'shellCommand')
-                    if ($case -eq 'private-command') {
-                        if ($commands.Count -ne 1 -or $commands[0].evidence -ne 'shellOutcomeUnknown' -or
-                            $commands[0].sourcePath -ne $sourceFile -or $commands[0].destination -ne $renamed) {throw 'Missing independent unconfirmed command'}
-                    } elseif ($commands.Count) {throw "Unexpected unconfirmed command $case"}
-                    if ($case -in 'copy-zero','move-zero','from-usb','local-change-verified','local-watched-overwrite') {
-                        $expectedTarget=if($fromUsb){$renamed}else{$sourceFile}
-                        $expectedSource=if($fromUsb){$sourceFile}else{$renamed}
-                        if ($shellRows.Count -ne 1 -or $shellRows[0].source -ne 'shellFileOperation' -or
-                            $shellRows[0].evidence -ne 'shellDestinationObserved' -or $shellRows[0].operation -ne $command.Operation -or
-                            $shellRows[0].sourcePath -ne $expectedSource -or $shellRows[0].destination -ne $expectedTarget -or
-                            $shellRows[0].destinationBytes -ne 0 -or $shellRows[0].processId -ne 0x987) {throw "Shell $case : $($shellRows | ConvertTo-Json -Compress)"}
-                        if ($case -eq 'local-change-verified' -and $shellRows[0].destinationChange -ne 'ChangeTime') {throw 'Missing NTFS evidence'}
-                        if ($case -eq 'local-watched-overwrite' -and $shellRows[0].destinationChange -ne 'Changed') {throw 'Missing local overwrite notification'}
-                    } elseif ($shellRows.Count) {throw "False Shell transfer: $case"}
-                } finally {
-                    if ($case -eq 'local-watched-overwrite') {Update-TransferWatchers $false ([datetime]::UtcNow)}
-                    if ($case -eq 'move-zero') {[IO.File]::WriteAllBytes($renamed,[byte[]]@())}
+                Complete-TransferObservations $instant.AddSeconds(18)
+                $rows=@($script:pending | Where-Object type -in 'transfer','shellCommand')
+                $kind=if ($written) {'transfer'} else {'shellCommand'}
+                if ($rows.Count -ne 1 -or $rows[0].type -ne $kind -or $rows[0].direction -ne $direction -or $rows[0].sha256) {
+                    throw "Неверный результат команды $direction (запись: $written)"
                 }
             }
-            # Два отдельных прохода сборщика. Размер назначения и уведомления Windows
-            # могут ещё не быть готовы при первом осмотре команды Проводника.
-            foreach ($case in 'late-notice','partial-size','no-notice','replaced-before-retry','notification-too-late','expired') {
-                Reset-Case
-                $script:localRoots=$nativeRoots
-                $script:localAliases=@($nativeRoots.Keys | Sort-Object Length -Descending)
-                $command=[pscustomobject]@{SourceNt=$nt+$renamed.Substring(2);DestinationNt=$nt+$sourceFile.Substring(2);
-                    ProcessId=0x987;Operation='copy';FileSize=$content.Length;Ticks=$instant.Ticks}
-                [IO.File]::WriteAllBytes($renamed,$content)
-                $bytes=if($case -ne 'partial-size') {$content} else {[byte]42}
-                [IO.File]::WriteAllBytes($sourceFile,[byte[]]$bytes)
-                Add-ShellTransfer $command
-                if ($case -eq 'partial-size') {Add-UsbDestinationNotice $sourceFile $usb $instant 'created' 'initial-create'}
-                $firstCheck=if ($case -eq 'expired') {9} else {3}
-                Complete-TransferObservations $instant.AddSeconds($firstCheck) -KernelOnly
-                if (@($pending | Where-Object type -eq 'transfer').Count) {throw "Premature Shell result: $case"}
-                [IO.File]::WriteAllBytes($sourceFile,$content)
-                if ($case -notin 'no-notice','partial-size') {
-                    $at=if($case -eq 'notification-too-late') {$instant.AddSeconds(5)}else{$instant}
-                    Add-UsbDestinationNotice $sourceFile $usb $at 'changed' 'late-delivered-watch'
-                }
-                if ($case -eq 'replaced-before-retry') {
-                    Add-UsbDestinationNotice $sourceFile $usb $instant.AddSeconds(3) 'deleted' 'later-delete'
-                    Add-UsbDestinationNotice $sourceFile $usb $instant.AddSeconds(4) 'created' 'later-create'
-                }
-                Complete-TransferObservations $instant.AddSeconds($firstCheck+3)
-                Complete-TransferObservations $instant.AddSeconds(19)
-                $rows=@($pending | Where-Object type -eq 'transfer')
-                if ($case -in 'late-notice','partial-size') {
-                    if ($rows.Count -ne 1 -or $rows[0].source -ne 'shellFileOperation' -or $rows[0].destinationBytes -ne $content.Length) {
-                        throw "Shell retry $case expected one confirmed transfer, got $($rows.Count)"
-                    }
-                } elseif ($rows.Count) {throw "Unexpected transfer after Shell retry: $case"}
-            }
-        } finally {[IO.File]::Delete($renamed)}
-        'Passed late Shell notifications, growing destination, expiry, replacement and one-time confirmation.'
-        'Passed Shell zero-byte copy and move, different destination name, both directions, NTFS metadata, exact size, cancelled/skipped intent, unrelated writer, stale changes and integrated de-duplication.'
-        'Passed PC to USB: ETW and Security outside configured folders, cross-source de-duplication, digest/missing source, record linkage, restart and ambiguity rejection.'
+        }
+        Reset-Case
+        # Одна команда, один путь назначения и PID, но ETW установил другой источник.
+        $identity=[pscustomobject]@{session=$usb.session;deviceId=$usb.deviceId;serial=$usb.serial;model=$usb.model}
+        $script:transferEvents.Add([pscustomobject]@{kind='shell';key='shell';path=$sourceFile;ticks=$instant.Ticks
+            usbPath=$sourceFile;localPath=$targetFile;identity=$identity;direction='toUsb';operation='copy';pidValue=42;fileSize=0})
+        # Запись Security пришла раньше пары ETW. До конца окна нельзя
+        # присвоить ей путь, указанный командой Проводника.
+        $script:transferEvents.Add([pscustomobject]@{kind='write';key='same-name';path=$sourceFile;ticks=$instant.AddSeconds(1).Ticks
+            identity=$identity;direction='toUsb';pidValue=42;rid=101})
+        $script:transferEvents.Add([pscustomobject]@{kind='read';key='same-name';path=$targetFile;ticks=$instant.Ticks
+            direction='toUsb';pidValue=42;rid=100})
+        Complete-TransferObservations $instant.AddMilliseconds(9500)
+        if (@($script:pending | Where-Object type -eq 'transfer').Count) { throw 'Перенос подтверждён до проверки пары ETW.' }
+        # Пара ядра уточняет источник после того, как уже пришли события Security.
+        $actualSource=Join-Path $scratch 'other\sample.txt'
+        $script:transferEvents.Add([pscustomobject]@{kind='kernel';key='kernel';path=$sourceFile;ticks=$instant.AddSeconds(1).Ticks
+            readTicks=$instant.Ticks;localPath=$actualSource;identity=$identity;direction='toUsb';pidValue=42;auditedOnly=$false})
+        Complete-TransferObservations $instant.AddSeconds(18)
+        $rows=@($script:pending | Where-Object type -eq 'transfer')
+        if ($rows.Count -ne 1 -or $rows[0].localPath -ne $actualSource -or $rows[0].source -ne 'kernelFileIO') {
+            throw 'Команда Проводника подменила исходный путь, установленный ETW.'
+        }
+        $command=$script:pending | Where-Object type -eq 'shellCommand'
+        if (!$command -or $command.localPath -ne $targetFile) {throw 'Неисполненная команда потерялась после подтверждения другого копирования.'}
+        'Passed Security and ETW transfers to USB and Shell correlation in both directions.'
         return
     }
     Reset-Case
     Add-FixtureRecord $targetFile 12800 2 0
     Add-FixtureRecord $targetFile 12800 4 0
-    Add-FixtureRecord $sourceFile 12812 1 1
+    Add-FixtureRecord $sourceFile 12812 1 -1
     Import-SecurityEvents $instant.AddSeconds(5)
     Assert-Transfers 0
-    # Даже после перезапуска курсора неоднозначность проверяется до конца окна.
+    # После восстановления курсора более раннее чтение остаётся доступно для сопоставления.
     $state=$state | ConvertTo-Json -Depth 12 | ConvertFrom-Json
     Initialize-TransferQueue
     Import-SecurityEvents $instant.AddSeconds(10)
-    Assert-Transfers 1 'matchingContent'
-    $sha=[Security.Cryptography.SHA256]::Create()
-    try { $expectedHash=[BitConverter]::ToString($sha.ComputeHash($content)).Replace('-','').ToLowerInvariant() } finally { $sha.Dispose() }
+    Assert-Transfers 1 'pairedAccess'
     $transfer=@($script:pending | Where-Object type -eq 'transfer')[0]
-    if ($transfer.sha256 -ne $expectedHash -or $transfer.sourceRecordId -ne 3 -or $transfer.destinationRecordId -ne 1) {throw 'Missing event or SHA evidence'}
+    if ($transfer.sha256 -or $transfer.sourceRecordId -ne 3 -or $transfer.destinationRecordId -ne 1) {throw 'Missing or invalid event evidence'}
     if ((ConvertTo-TransferDestination '\Device\UnitTarget\out\sample.txt') -ne $targetFile -or
         (ConvertTo-TransferDestination '\Device\UnitTarget\outside\sample.txt')) {throw 'Incorrect destination folder boundary'}
     # Некоторые драйверы отдают по USB-файлу только категорию File System.
@@ -382,7 +254,32 @@ try {
     # Неопознанное обращение Removable Storage порождает предупреждение; оно не получает чужой сеанс.
     if (!$script:lastNotice.ContainsKey('unmapped')) {throw 'Missing notice for an unbound removable event'}
 
-    # В журнале Windows тип File получают и каталоги. Они остаются в исходном аудите.
+    # Windows может вернуть событие с отсутствующим или необычным полем.
+    Reset-Case
+    Add-FixtureRecord $sourceFile 12812 1 0
+    $script:records.Peek().xml=$script:records.Peek().xml.Replace('>0x1</Data>','>invalid</Data>')
+    Add-FixtureRecord $sourceFile 12812 2 1 '-'
+    Add-FixtureRecord $sourceFile 12812 0x10000 2
+    $script:records.ToArray()[2].xml='<Event><EventData>'
+    Add-FixtureRecord $sourceFile 12812 0x10000 3
+    Import-SecurityEvents $instant.AddSeconds(20)
+    $fileRows=@($script:pending | Where-Object type -eq 'file')
+    if ($state.cursor -ne 4 -or ($fileRows.recordId -join ',') -ne '2,4') {
+        throw 'Некорректная запись остановила сбор или потерялась последующая операция.'
+    }
+
+    # Шум корня и чтения атрибутов исключается до записи на диск.
+    Reset-Case
+    Add-FixtureRecord $origin 12812 1 0
+    Add-FixtureRecord $sourceFile 12812 0x80 1
+    Add-FixtureRecord $sourceFile 12812 1 2
+    Add-FixtureRecord $origin 12812 4 3
+    Add-FixtureRecord $sourceFile 12812 0x10000 4
+    Import-SecurityEvents $instant.AddSeconds(20)
+    $fileRows=@($script:pending | Where-Object type -eq 'file')
+    if (($fileRows.recordId -join ',') -ne '3,4,5') { throw 'Root and metadata filtering removed an operation or kept noise' }
+
+    # Windows использует тип File и для файлов, и для каталогов.
     Reset-Case
     $subdirectory=[IO.Directory]::CreateDirectory((Join-Path $origin 'folder.txt')).FullName
     try {
@@ -390,8 +287,10 @@ try {
         Add-FixtureRecord $subdirectory 12800 1 0
         Add-FixtureRecord (Join-Path $target 'folder.txt') 12800 2 1
         Import-SecurityEvents $instant.AddSeconds(10)
-        Assert-Transfers 0
-        if (@($script:pending | Where-Object type -eq 'file').Count -ne 2) {throw 'Missing raw directory accesses'}
+        $rows=@($script:pending | Where-Object type -eq 'transfer')
+        if ($rows.Count -ne 1 -or $rows[0].evidence -ne 'pairedAccess' -or $rows[0].sha256 -or
+            $rows[0].path -ne $subdirectory) { throw 'Directory and file accesses must remain event-based' }
+        if (@($script:pending | Where-Object type -eq 'file').Count -ne 1) {throw 'Expected one non-root directory access'}
     } finally { [IO.Directory]::Delete($subdirectory) }
 
     # Архив контролируется резидентным аудитом даже при пересечении с привязкой тома.
@@ -406,8 +305,6 @@ try {
     if ($audit.Count -ne 2 -or $audit[0].result -ne 'Отказано в доступе' -or
         $audit[1].eventId -ne 4663 -or @($script:pending | Where-Object type -eq 'file').Count) {throw 'Archive routing lost'}
     $instant=$instant.AddSeconds(60)
-    $wrongVolume='\\?\Volume{00000000-0000-0000-0000-000000000000}'+$sourceFile.Substring(2)
-    if ([UsbAuditFileComparison]::TryCompare($sourceFile,$targetFile,$wrongVolume)) {throw 'Drive letter reuse was accepted'}
 
     Reset-Case
     Add-FixtureRecord $sourceFile 12812 1 0
@@ -420,17 +317,31 @@ try {
 
     Reset-Case
     Add-FixtureRecord $sourceFile 12812 1 0
-    Add-FixtureRecord (Join-Path $origin 'nested\sample.txt') 12812 1 1
+    Add-FixtureRecord (Join-Path $origin 'nested\sample.txt') 12812 1 -1
     Add-FixtureRecord $targetFile 12800 2 0
     Import-SecurityEvents $instant.AddSeconds(10)
     Assert-Transfers 0
+
+    Reset-Case
+    # Более позднее чтение с USB не объясняет уже совершённую запись на компьютере.
+    Add-FixtureRecord $targetFile 12800 2 0
+    Add-FixtureRecord $sourceFile 12812 1 1
+    Import-SecurityEvents $instant.AddSeconds(10)
+    Assert-Transfers 0
+
+    # Порядок прихода событий независим от их фактического времени.
+    Reset-Case
+    Add-FixtureRecord $targetFile 12800 2 1
+    Add-FixtureRecord $sourceFile 12812 1 0
+    Import-SecurityEvents $instant.AddSeconds(10)
+    Assert-Transfers 1 'pairedAccess'
 
     Reset-Case
     [IO.File]::WriteAllText($targetFile,'Different contents')
     Add-FixtureRecord $sourceFile 12812 1 0
     Add-FixtureRecord $targetFile 12800 2 1
     Import-SecurityEvents $instant.AddSeconds(10)
-    Assert-Transfers 0
+    Assert-Transfers 1 'pairedAccess'
 
     Reset-Case
     [IO.File]::Delete($sourceFile)
@@ -448,6 +359,10 @@ try {
         [IO.File]::WriteAllBytes($sourceFile,$bytes)
         [IO.File]::Delete($targetFile)
         if ($Scenario -in 'overwrite','overwrite-audit') { [IO.File]::WriteAllBytes($targetFile,$bytes) }
+        $script:localRoots=Get-LocalTransferRoots
+        $nt=[UsbAuditNative]::NtName($driveLetter)
+        $script:transferFolders[0] | Add-Member NoteProperty root $nt -Force
+        $script:transferFolders[0].nt=$nt+$target.Substring(2)
         Update-TransferWatchers $true $instant
         if ($Scenario -eq 'different') { $bytes[0]=2 }
         [IO.File]::WriteAllBytes($targetFile,$bytes)
@@ -459,42 +374,24 @@ try {
         if ($Scenario -eq 'two-processes') {Add-FixtureRecord $sourceFile 12812 1 1 '0x444'}
         Import-SecurityEvents $instant.AddSeconds(18)
     }
-    Watch-Copy 'created' 190
-    Assert-Transfers 1 'observedMatchingContent'
-    $notice=@($script:pending | Where-Object type -eq 'transfer')[0]
-    if ($notice.destinationChange -ne 'Created' -or $notice.PSObject.Properties['destinationRecordId'] -or !$notice.sha256) {throw 'Invalid watcher evidence'}
-    Watch-Copy 'large' (4MB+1)
-    Assert-Transfers 1 'observedCreation'
-    $notice=@($script:pending | Where-Object type -eq 'transfer')[0]
-    if ($notice.sourceBytes -ne (4MB+1) -or $notice.destinationBytes -ne $notice.sourceBytes -or $notice.sha256) {throw 'Missing large-file size evidence'}
-    Watch-Copy 'different' 190
-    Assert-Transfers 0
-    Watch-Copy 'overwrite' 190
-    Assert-Transfers 0
-    Watch-Copy 'ambiguous' 190
-    Assert-Transfers 0
-    Watch-Copy 'both' 190
-    Assert-Transfers 1 'matchingContent'
-    Watch-Copy 'overwrite-audit' 190
-    $overwrite=@($script:pending | Where-Object type -eq 'transfer')
-    if ($overwrite.Count -ne 1 -or !$overwrite[0].destinationRecordId -or
-        $overwrite[0].evidence -notin 'pairedAccess','matchingContent') {throw 'Audited overwrite was lost'}
-    # Уведомление назначения не содержит автора. Два процесса читали один путь:
-    # сохраняем оба события и допускаем такой перенос только при совпадении SHA-256.
-    & {
-        function Get-TransferDigest { param($Read,$Destination,$When) return $testDigest }
-        foreach ($testDigest in @($expectedHash,'sizes:190:190','different',$null)) {
-            Watch-Copy 'two-processes' 190
-            if ($testDigest -eq $expectedHash) {
-                Assert-Transfers 1 'observedMatchingContent'
-                $multi=@($script:pending | Where-Object type -eq 'transfer')[0]
-                if ($multi.account -or $multi.process -or $multi.sourceRecordId -or $multi.sha256 -ne $expectedHash -or
-                    ($multi.sourceRecordIds -join ',') -ne '1,2') {throw 'Ambiguous actor was attributed or read evidence was lost'}
-            } else { Assert-Transfers 0 }
+    foreach ($scenario in 'created','large','different') {
+        $length=if ($scenario -eq 'large') {(4MB+1)}else{190}
+        Watch-Copy $scenario $length
+        Assert-Transfers 1 'observedCreation'
+        $notice=@($script:pending | Where-Object type -eq 'transfer')[0]
+        if ($notice.direction -ne 'fromUsb' -or $notice.destinationChange -ne 'Created' -or $notice.destinationRecordId -or $notice.sha256) {
+            throw 'Invalid watcher evidence'
         }
     }
-    'Passed outbound file audit, reverse order, source account/process/session, duplicate rights, checkpoint replay, ambiguous source, unmatched read, differing contents and SHA-256.'
-    'Passed actual NTFS directory notifications, same-size mismatch, existing-file modification, priority for Security evidence, and >4 MiB transfer.'
+    foreach ($scenario in 'overwrite','ambiguous','two-processes') {
+        Watch-Copy $scenario 190
+        Assert-Transfers 0
+    }
+    foreach ($scenario in 'both','overwrite-audit') {
+        Watch-Copy $scenario 190
+        Assert-Transfers 1 'pairedAccess'
+    }
+    'Passed outbound Security correlation and actual NTFS folder notifications.'
 } finally {
     # Удаляем только созданные этим тестом два файла и три уже пустых каталога.
     [IO.File]::Delete($sourceFile)

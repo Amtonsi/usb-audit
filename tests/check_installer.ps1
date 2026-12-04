@@ -45,4 +45,75 @@ try {
     [IO.File]::Delete($path)
     [IO.Directory]::Delete($stage)
 }
+# Ошибка уже после выключения старого задания, перед первой сменой прав.
+$end=$body.IndexOf('    $config = [ordered]@{',[StringComparison]::Ordinal)
+$attempt=[scriptblock]::Create("try {"+$body.Substring($start,$end-$start)+"} finally "+$setup.Finally.Extent.Text)
+$script:inFlight=$false
+$collectorTask='fixture-collector'
+function Get-ScheduledTask { param($TaskPath,$TaskName,$ErrorAction) if ($TaskName -eq $controlTask) { $script:task } }
+function Get-LocalGroup { param($Name,$ErrorAction) [pscustomobject]@{SID=[pscustomobject]@{Value='fixture-sid'}} }
+function Set-GuardedDirectory { throw 'Fixture: ACL failure' }
+foreach ($initial in 'Ready','Disabled') {
+    $script:task=[pscustomobject]@{State=$initial}
+    $setupLock=[IO.MemoryStream]::new()
+    try { & $attempt; throw 'Ожидалась ошибка прав доступа.' }
+    catch { if ($_.Exception.Message -ne 'Fixture: ACL failure') { throw } }
+    if ($setupLock.CanRead -or $script:task.State -ne $initial) {
+        throw 'Ошибка прав оставила существующее архивирование в другом состоянии.'
+    }
+}
+
+# Ошибка после регистрации нового задания, но до подтверждения новой конфигурации.
+$from=$body.IndexOf('    $adminPrincipal = New-ScheduledTaskPrincipal',[StringComparison]::Ordinal)
+$to=$body.IndexOf('    $lockedWorker.Dispose()',$from,[StringComparison]::Ordinal)
+$attempt=[scriptblock]::Create("try {"+$body.Substring($from,$to-$from)+"} finally "+$setup.Finally.Extent.Text)
+$script:worker=[pscustomobject]@{Xml='old XML';Acl='old DACL'}
+$script:worker | Add-Member ScriptMethod GetSecurityDescriptor {param($sections) $this.Acl}
+$script:worker | Add-Member ScriptMethod SetSecurityDescriptor {param($acl,$flags) $this.Acl=$acl}
+$script:schedulerFixture | Add-Member ScriptMethod GetFolder {param($path) $this}
+$script:schedulerFixture | Add-Member ScriptMethod GetTask {param($task) $script:worker}
+$scheduler=$script:schedulerFixture
+function New-ScheduledTaskPrincipal {}
+function New-ScheduledTaskAction {}
+function New-ScheduledTaskSettingsSet { param([switch]$Disable,[switch]$AllowStartIfOnBatteries,[switch]$DontStopIfGoingOnBatteries,[switch]$StartWhenAvailable,[string]$MultipleInstances,$ExecutionTimeLimit) }
+function Register-ScheduledTask {
+    param($TaskPath,$TaskName,$Action,$Trigger,$Principal,$Settings,[switch]$Force,$Xml)
+    $script:worker.Xml=if ($Xml) {$Xml} else {'new XML'}
+    $script:worker.Acl='default DACL'
+    $script:task.State='Disabled'
+    $script:task
+}
+function Get-SelectedLocalAdmin { }
+function Save-Config { throw 'Fixture: failed to commit settings' }
+$setupLock=[IO.MemoryStream]::new()
+$priorMaintenance=$script:task
+$restorePriorMaintenance=$true
+$app=$PSScriptRoot
+try { & $attempt; throw 'Ожидалась ошибка публикации настроек.' }
+catch { if ($_.Exception.Message -ne 'Fixture: failed to commit settings') { throw } }
+if ($setupLock.CanRead -or $script:worker.Xml -ne 'old XML' -or $script:worker.Acl -ne 'old DACL' -or $script:task.State -ne 'Ready') {
+    throw 'Прежние XML, DACL или состояние задания не восстановлены.'
+}
+
+# Запуск сборщика может оставить оборванный хвост JSON при аварии.
+# Выполняем тот же блок цикла, который установщик использует для чтения метки.
+$readiness=$setup.Find({param($node)
+    $node -is [Management.Automation.Language.DoUntilStatementAst] -and
+        $node.Body.Extent.Text.Contains('Get-Content -LiteralPath $active')
+},$true)
+if (!$readiness) { throw 'Не найден цикл готовности установщика.' }
+& {
+    function Start-Sleep {}
+    function Get-Content {
+        '{"type":"status","key":"ready","time":'
+        '{"type":"status","key":"ready","time":"incomplete"}'
+        (@{type='status';key='ready';time=([datetimeoffset]::UtcNow.ToString('o'))} | ConvertTo-Json -Compress)
+    }
+    $active='fixture'
+    $start=[datetime]::UtcNow.AddSeconds(-1)
+    $deadline=[datetime]::UtcNow.AddSeconds(-1)
+    $ready=$false
+    . ([scriptblock]::Create($readiness.Extent.Text))
+    if (!$ready) {throw 'Оборванная метка помешала обнаружить готовность сборщика.'}
+}
 Write-Output 'Проверено сохранение исходного состояния задания архива после прерванного обновления.'

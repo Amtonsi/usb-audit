@@ -33,6 +33,7 @@ if ($Watch) {
     $folder = [IO.Path]::GetDirectoryName($target)
     [void][IO.Directory]::CreateDirectory($folder)
     $signal = Join-Path $folder 'USB-Audit-status.css'
+    $healthFile = Join-Path $root 'collector.health'
     $tempSignal = Join-Path $folder ('.usb-status-' + [guid]::NewGuid().ToString('N') + '.tmp')
     $scriptPath = $PSCommandPath
     $prior = $null
@@ -52,10 +53,16 @@ if ($Watch) {
             } catch { $phase = 'unavailable' }
             $now = [datetime]::UtcNow
             $generation = [IO.File]::GetLastWriteTimeUtc($target).ToFileTimeUtc().ToString()
-            $stateKey = $generation + ':' + $phase
+            $collectorState = 'unknown'
+            try {
+                $health = Get-Item -LiteralPath $healthFile -ErrorAction Stop
+                $age = ($now-$health.LastWriteTimeUtc).TotalSeconds
+                $collectorState = if (!$health.PSIsContainer -and $age -ge -10 -and $age -le 45) { 'current' } else { 'stale' }
+            } catch {}
+            $stateKey = $generation + ':' + $phase + ':' + $collectorState
             if ($lastSignal -cne $stateKey -or ($now-$lastWrite).TotalSeconds -ge 15) {
                 $unix = [datetimeoffset]::UtcNow.ToUnixTimeSeconds()
-                $css = ":root{--usb-generation:$generation;--usb-heartbeat:$unix;--usb-state:$phase}"
+                $css = ":root{--usb-generation:$generation;--usb-heartbeat:$unix;--usb-state:$phase;--usb-collector:$collectorState}"
                 try {
                     [IO.File]::WriteAllText($tempSignal,$css,$utf8)
                     if ([IO.File]::Exists($signal)) { [IO.File]::Replace($tempSignal,$signal,[Management.Automation.Language.NullString]::Value) }

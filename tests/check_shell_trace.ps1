@@ -1,7 +1,16 @@
-$ErrorActionPreference='Stop'
+﻿$ErrorActionPreference='Stop'
 $src=Join-Path (Split-Path $PSScriptRoot -Parent) 'src'
 # Тот же файл отдельно компилируется при уборке оставшегося после сбоя сеанса.
 Add-Type -Path (Join-Path $src 'KernelFileTrace.cs')
+$owned=[UsbAuditKernelTrace].GetMethod('IsOwnedRealtimeSession',[Reflection.BindingFlags]'Static,NonPublic')
+$sessionGuid=[guid]'5ecda003-832f-4ea6-8bac-93747995ed7a'
+foreach ($mode in 0x100,0x400100,0x800100) {
+    if (!$owned.Invoke($null,[object[]]@($sessionGuid,[uint32]$mode))) { throw "Отказ в восстановлении нашего сеанса ETW: $mode" }
+}
+foreach ($mode in 0x0,0x101,0xc00100) {
+    if ($owned.Invoke($null,[object[]]@($sessionGuid,[uint32]$mode))) { throw "Допущен чужой тип сеанса ETW: $mode" }
+}
+if ($owned.Invoke($null,[object[]]@([guid]::Empty,[uint32]0x400100))) { throw 'Допущен чужой GUID ETW' }
 $kind=[UsbAuditKernelTrace].Assembly.GetType('UsbAuditShellQueue',$true)
 $flags=[Reflection.BindingFlags]'Instance,NonPublic'
 $queue=[Activator]::CreateInstance($kind,$true)

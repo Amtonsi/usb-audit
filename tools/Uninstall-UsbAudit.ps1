@@ -34,9 +34,15 @@ $store = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Loca
 $winPS = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
 $collector = 'LocalUsbAuditCollector'
 $maintenance = 'LocalUsbAuditMaintenance'
-$allowedFiles = @('Access.ps1','ArchiveAudit.ps1','Check.ps1','Collector.ps1','DestinationAudit.ps1','DeviceDenial.ps1','denial-sources.json',
-    'Install.ps1','Maintenance.ps1','Report.ps1','TransferAudit.ps1','viewer.html',
-    'KernelFileTrace.cs','KernelTransferMatcher.cs','Finalize-UsbAuditReport.ps1','destinations.json','installation.json','installation.json.tmp','setup.lock')
+$setupFiles = @('Access.ps1','ArchiveAudit.ps1','Check.ps1','Collector.ps1','DestinationAudit.ps1','DeviceDenial.ps1',
+    'Install.ps1','Maintenance.ps1','Report.ps1','TransferAudit.ps1','viewer.html','KernelFileTrace.cs','KernelTransferMatcher.cs')
+$allowedFiles = $setupFiles + @('denial-sources.json','Finalize-UsbAuditReport.ps1','destinations.json',
+    'installation.json','installation.json.tmp','setup.lock')
+
+function Test-AppSetupTemporaryFile([string]$Name) {
+    if ($Name -match '\A(.+)\.setup\.tmp\z') { return ($Matches[1] -in $setupFiles) }
+    return ($Name -cmatch '\Adestinations-[0-9a-f]{32}\.tmp\z')
+}
 
 function Assert-PlainPath([string]$Path) {
     $current = [IO.Path]::GetFullPath($Path)
@@ -164,6 +170,88 @@ namespace LocalUsbAudit {
 }
 
 # Снимок пишет сам читатель. Задача без триггеров просит Планировщик использовать его интерактивный токен.
+function Set-RecoveredArchiveAcl([string]$Path,$Settings) {
+    $readers=[Security.Principal.SecurityIdentifier]::new([string]$Settings.readersSid)
+    $custodian=[Security.Principal.SecurityIdentifier]::new([string]$Settings.custodianSid)
+    $security=[IO.File]::GetAccessControl($Path,[Security.AccessControl.AccessControlSections]'Owner,Audit')
+    if ($security.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin 'S-1-5-18','S-1-5-32-544') {
+        throw "Недоверенный владелец промежуточного архива: $Path"
+    }
+    # В старом активном журнале было право сборщика на дописывание. В архиве его отзываем.
+    $dacl="D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FR;;;$readers)(A;;FR;;;$custodian)"
+    $security.SetSecurityDescriptorSddlForm($dacl,[Security.AccessControl.AccessControlSections]::Access)
+    $audit=[Security.AccessControl.FileSystemAuditRule]::new(
+        [Security.Principal.SecurityIdentifier]::new('S-1-1-0'),[Security.AccessControl.FileSystemRights]0xd0156,
+        [Security.AccessControl.AuditFlags]'Success,Failure')
+    $security.AddAuditRule($audit)
+    [IO.File]::SetAccessControl($Path,$security)
+}
+
+function Restore-InterruptedArchives([string]$MaintenancePath,[string]$ArchivePath,$Settings) {
+    if (![IO.Directory]::Exists($MaintenancePath)) { return }
+    Assert-PlainPath $MaintenancePath
+    foreach ($pending in (Get-ChildItem -LiteralPath $MaintenancePath -File -Filter '*.pending' -Force)) {
+        if ($pending.Name -cnotmatch '\A(usb-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{32}\.jsonl)\.pending\z') {
+            throw 'Некорректное имя промежуточного архива.'
+        }
+        $target=Join-Path $ArchivePath $Matches[1]
+        Assert-PlainPath $pending.FullName
+        Assert-PlainPath $target
+        Set-RecoveredArchiveAcl $pending.FullName $Settings
+        [IO.File]::Move($pending.FullName,$target)
+    }
+}
+
+function Publish-SavedCollectorBatch([string]$Store) {
+    $stateDirectory=Join-Path $Store 'State'
+    $checkpoint=Join-Path $stateDirectory 'collector.json'
+    Assert-PlainPath $checkpoint
+    if (![IO.File]::Exists($checkpoint)) { return }
+
+    # Сборщик мог завершиться между записью контрольной точки и добавлением строк.
+    $instancePath=Join-Path $stateDirectory 'collector.instance'
+    Assert-PlainPath $instancePath
+    $instance=[IO.File]::Open($instancePath,'OpenOrCreate','ReadWrite','None')
+    try {
+        $saved=Get-Content -LiteralPath $checkpoint -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($saved.version -ne 1 -or $null -eq $saved.pending) { throw 'Не удалось прочитать контрольную точку сборщика.' }
+        if (!$saved.pending.Count) { return }
+
+        $lines=foreach ($record in $saved.pending) {
+            if (!$record.uid -or !$record.type) { throw 'Повреждена несохранённая запись в контрольной точке.' }
+            $record | ConvertTo-Json -Compress -Depth 12
+        }
+        $journal=Join-Path $Store 'Data\Active\events.jsonl'
+        $lockPath=Join-Path $stateDirectory 'journal.lock'
+        $draft=$checkpoint+'.uninstall.tmp'
+        foreach ($path in $journal,$lockPath,$draft) { Assert-PlainPath $path }
+        $lock=[IO.File]::Open($lockPath,'Open','ReadWrite','None')
+        try {
+            $utf8=[Text.UTF8Encoding]::new($false)
+            $bytes=$utf8.GetBytes("`n"+($lines -join "`n")+"`n")
+            $sharing=[IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete
+            $writer=[IO.File]::Open($journal,'Open','Write',$sharing)
+            try {
+                [void]$writer.Seek(0,[IO.SeekOrigin]::End)
+                $writer.Write($bytes,0,$bytes.Length)
+                $writer.Flush($true)
+            } finally { $writer.Dispose() }
+
+            # Сначала сбрасываем журнал на диск. При повторе строки сохраняют свои UID.
+            $saved.pending=@()
+            $bytes=$utf8.GetBytes(($saved | ConvertTo-Json -Compress -Depth 14))
+            try {
+                $writer=[IO.File]::Open($draft,'Create','Write','None')
+                try {
+                    $writer.Write($bytes,0,$bytes.Length)
+                    $writer.Flush($true)
+                } finally { $writer.Dispose() }
+                [IO.File]::Replace($draft,$checkpoint,[Management.Automation.Language.NullString]::Value,$false)
+            } finally { if ([IO.File]::Exists($draft)) { [IO.File]::Delete($draft) } }
+        } finally { $lock.Dispose() }
+    } finally { $instance.Dispose() }
+}
+
 function Invoke-FinalReaderReport {
     [CmdletBinding()]
     param($Task, [bool]$WasRunning, [string]$ApplicationPath, [ValidateRange(1,120)][int]$TimeoutSeconds=60)
@@ -291,6 +379,11 @@ function Restore-DestinationAudit($Folders, [bool]$Apply) {
             [IO.Path]::GetFullPath($path) -ine $path -or !$entry.before -or !$entry.after) {
             throw 'Некорректные настройки папок назначения.'
         }
+        $disks=@(Get-Partition -DriveLetter $path.Substring(0,1) -ErrorAction SilentlyContinue | Get-Disk -ErrorAction Stop)
+        if (!$disks.Count -or @($disks | Where-Object { $_.BusType -eq 'USB' }).Count) {
+            if ($Apply) { Write-Warning "Проверьте исходную локальную папку назначения $path. Текущий диск пропущен." }
+            continue
+        }
         Assert-PlainPath $path
         if (![IO.Directory]::Exists($path) -or $entry.before -ceq $entry.after) { continue }
         $audit = [Security.AccessControl.AccessControlSections]::Audit
@@ -375,7 +468,8 @@ $legacyStart=@($config.PSObject.Properties).Count -eq 1 -and $config.PSObject.Pr
 if (!$legacyStart -and $config.taskSid -ne $collectorSid) {throw 'SID в метке установки не соответствует заданию USB-Audit.'}
 $files = @(Get-ChildItem -LiteralPath $app -Force)
 foreach ($file in $files) {
-    if ($file.PSIsContainer -or $file.Name -notin $allowedFiles -or $file.DirectoryName -ine $app) {
+    if ($file.PSIsContainer -or $file.DirectoryName -ine $app -or
+        ($file.Name -notin $allowedFiles -and !(Test-AppSetupTemporaryFile $file.Name))) {
         throw "Неизвестный компонент в папке программы: $($file.Name)."
     }
     Assert-PlainPath $file.FullName
@@ -447,6 +541,16 @@ try {
         Start-Sleep -Milliseconds 250
     } while ([DateTime]::UtcNow -lt $until)
     if ($workers.Count -or $instances.Count) { throw 'Остались запущенные задания или процессы USB-Audit. Повторите удаление после их завершения.' }
+    Restore-InterruptedArchives $queue (Join-Path $store 'Data\Archive') $config
+    Publish-SavedCollectorBatch $store
+    $collectorHealth=Join-Path $store 'Data\collector.health'
+    Assert-PlainPath $collectorHealth
+    if ([IO.File]::Exists($collectorHealth)) {
+        [IO.File]::SetLastWriteTimeUtc($collectorHealth,[DateTime]::new(2000,1,1,0,0,0,[DateTimeKind]::Utc))
+    }
+    $archiveCopy=Join-Path $queue 'archive-copy.tmp'
+    Assert-PlainPath $archiveCopy
+    if ([IO.File]::Exists($archiveCopy)) { [IO.File]::Delete($archiveCopy) }
     [void](Get-UsbTraceState -Stop)
     foreach ($ui in @(Get-Process -Name 'USB-Audit' -ErrorAction SilentlyContinue)) {
         if ($ui.MainWindowTitle -cne 'Журнал USB' -or !$ui.Path) { continue }
@@ -465,6 +569,7 @@ try {
     Restore-DestinationAudit $folders $true
     Remove-CollectorReadGrant $collectorSid
     if (@(Get-AppTasks).Count) { throw 'В Планировщике остались задания USB-Audit.' }
+    if ([IO.File]::Exists($collectorHealth)) { [IO.File]::Delete($collectorHealth) }
     foreach ($file in $files) {
         if ($file.Name -in 'setup.lock','installation.json') { continue }
         Assert-PlainPath $file.FullName

@@ -28,7 +28,7 @@
 <section class="box" id="outgoing" hidden><div class="boxhead"><h2>Перенос файлов</h2><p class="caption" id="transfer-caption"></p></div>
 <div class="scroller"><table class="transfers-table" id="transfers"><colgroup><col style="width:16%"><col style="width:24%"><col style="width:25%"><col style="width:18%"><col style="width:17%"></colgroup><thead><tr><th>Время и направление</th><th>Исходный файл</th><th>Файл назначения</th><th>Основание</th><th>Учётная запись и процесс</th></tr></thead><tbody></tbody></table></div>
 <p id="empty-transfers" class="empty" hidden></p><div id="transfer-pages"></div>
-<p class="caption section-note">Для операции Проводника показаны команда и результат проверки файла назначения. Папки приёма файлов с USB указываются при установке. Для остальных локальных папок в таблицу переносов попадают операции, которые удалось проверить по данным NTFS.</p>
+<p class="caption section-note">Сборщик связывает команды Проводника с наблюдаемой записью или изменением в выбранной локальной папке. Если подтверждения нет, отчёт показывает команду и оба пути.</p>
 <div id="command-results" hidden><div class="boxhead"><h3>Команды Проводника без подтверждения</h3><p class="caption" id="command-caption"></p></div>
 <div class="scroller"><table class="transfers-table" id="shell-commands"><thead><tr><th>Время и направление</th><th>Исходный файл</th><th>Файл назначения</th><th>Команда и результат</th><th>Процесс</th></tr></thead><tbody></tbody></table></div><div id="command-pages"></div></div></section>
 <section class="box" id="operations" hidden><div class="boxhead"><h2>Файловые операции</h2><p class="caption" id="file-caption"></p></div>
@@ -319,19 +319,41 @@ function addRecord(record){
 function readSource(node){
     const label = decode(node.dataset.name);
     const data = node.textContent.trim(), decoder = new TextDecoder('utf-8',{fatal:true});
-    let pending='',bad=0,firstBad=0,lineNumber=0;
-    function line(raw){
-        lineNumber++; if(!raw.trim())return;
-        try{if(!addRecord(JSON.parse(raw)))throw Error()}
-        catch{bad++;if(!firstBad)firstBad=lineNumber}
+    const fragments=[];
+    let fragmentLength=0,bad=0,firstBad=0,lineNumber=0;
+    function line(bytes){
+        lineNumber++;
+        try{
+            if(fragmentLength){
+                const joined=new Uint8Array(fragmentLength+bytes.length);
+                let offset=0;
+                for(const fragment of fragments){joined.set(fragment,offset);offset+=fragment.length}
+                joined.set(bytes,offset);
+                bytes=joined;
+            }
+            const raw=decoder.decode(bytes);
+            if(raw.trim() && !addRecord(JSON.parse(raw)))throw Error();
+        }catch{
+            bad++;
+            if(!firstBad)firstBad=lineNumber;
+        }finally{fragments.length=0;fragmentLength=0}
     }
     try{
+        // Сначала находим границы строк в байтах. Повреждённый UTF-8 затрагивает только одну запись.
         for(let i=0;i<data.length;i+=262144){
-            const raw = Uint8Array.from(atob(data.slice(i,i+262144)),c=>c.charCodeAt(0));
-            const rows = (pending+decoder.decode(raw,{stream:true})).split('\n');
-            pending = rows.pop();for(const row of rows)line(row);
+            const raw=Uint8Array.from(atob(data.slice(i,i+262144)),c=>c.charCodeAt(0));
+            let start=0;
+            for(let end=raw.indexOf(10);end!==-1;end=raw.indexOf(10,start)){
+                line(raw.subarray(start,end));
+                start=end+1;
+            }
+            if(start<raw.length){
+                const tail=raw.subarray(start);
+                fragments.push(tail);
+                fragmentLength+=tail.length;
+            }
         }
-        pending+=decoder.decode(); if(pending)line(pending);
+        if(fragmentLength)line(new Uint8Array(0));
     }catch{notices.push({time:NaN,message:label+' — не удалось прочитать часть журнала.'})}
     if(bad)notices.push({time:NaN,message:label+' — пропущено записей: '+bad+'. Первая проблемная строка: '+firstBad+'.'});
 }
@@ -371,10 +393,17 @@ function applyRemovalEvidence(evidence){
 }
 applyRemovalEvidence(meta.removalEvidence);
 const allDevices = new Map();
-function state(s){if(s.denials?.length && (s.denialOnly || s.end===null))return 'denied';return s.end===null ? (s.start===null || s.nextStart!=null || meta.scope==='archive'?'unknown':'opened') : (s.unknown?'unknown':'closed')}
+function state(s){
+    const lastDenial=s.denials?.[s.denials.length-1];
+    if(lastDenial && (s.denialOnly || (s.end===null && lastDenial.time>=s.lastFileAccess)))return 'denied';
+    if(s.end!==null)return s.unknown?'unknown':'closed';
+    return s.start===null || s.nextStart!=null || meta.scope==='archive'?'unknown':'opened';
+}
 const stateNames={denied:'Доступ к СНИ запрещён',opened:'Открыт',closed:'Извлечён',unknown:'Не определено'};
 for(const s of sessions.values()){
     s.items.sort((a,b)=>b.time-a.time);
+    // Уведомление об изменении не подтверждает, что доступ к носителю разрешён.
+    s.lastFileAccess=s.items.find(item=>!item.volumeChange)?.time ?? -Infinity;
     s.transfers.sort((a,b)=>b.time-a.time);
     s.commands.sort((a,b)=>b.time-a.time);
     if(s.denials?.length)s.denials.sort((a,b)=>a.time-b.time);
@@ -593,7 +622,7 @@ function drawTransfers(){
         const shell=shellTransfer(e);
         const basis=cell(tr,shell?shellCommandName(e):identical?'Содержимое совпало':paired?'Вероятный перенос':created?'Возможный перенос':'Основание не указано');
         if(shell){
-            const observation=e.destinationChange==='ChangeTime'?'Время изменения файла назначения по NTFS':'Зарегистрировано изменение файла назначения';
+            const observation=e.destinationChange==='ChangeTime'?'Время изменения файла назначения по NTFS':'Зарегистрирована запись или изменение в месте назначения';
             basis.append(el('div','Shell-Core 18905 · '+observation,'small'));
         }
         if(created)basis.append(el('div','Появился одноимённый файл','small'));
@@ -732,12 +761,15 @@ else {
             const generation=loaded?props.getPropertyValue('--usb-generation').trim():'';
             const seen=loaded?Number(props.getPropertyValue('--usb-heartbeat').trim()):0;
             const phase=loaded?props.getPropertyValue('--usb-state').trim():'';
+            const collector=loaded?props.getPropertyValue('--usb-collector').trim():'';
             link.remove();waiting=false;
             const age=Date.now()/1000-seen;
             if(!/^\d+$/.test(generation)||!Number.isFinite(age)||age>45||age< -10 || phase!=='ok'){
                 $('live-state').textContent=unavailable;return;
             }
-            $('live-state').textContent='Автообновление включено';
+            $('live-state').textContent=collector==='current'?'Автообновление включено':
+                collector==='stale'?'Автообновление включено. Сборщик не подтверждает работу.':
+                    'Автообновление включено. Состояние сборщика неизвестно.';
             if(generation!==meta.generation){
                 const filters={};for(const k of ['search','from','to','file-mode'])filters[k]=$(k).value;
                 history.replaceState({usbAuditView:{filters,device:pinnedDevice?selectedDevice:'',session:pinnedSession?selectedSession:'',notices:$('alarm').open,pages:page}},'');

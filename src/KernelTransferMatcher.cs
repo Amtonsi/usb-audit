@@ -66,7 +66,7 @@ public sealed class UsbAuditTransferMatcher
             for(int i=samples.Count-1;i>=0;i--) {
                 long sample=samples[i];
                 if(sample<ticks-Window) break;
-                if(sample<=ticks+Window) w.Consider(path,sample);
+                if(sample<=ticks) w.Consider(path,sample);
             }
         }
     }
@@ -89,7 +89,7 @@ public sealed class UsbAuditTransferMatcher
     string[] usb = new string[0], local = new string[0];
     int bucketCount;
     bool lost;
-    long epoch, quietUntil, reads, writes, auditedWrites, matched, ambiguous, conflicts, nameLimits, globalLimits, traceGaps, rootChanges;
+    long epoch, quietUntil, lastPrune, reads, writes, auditedWrites, matched, ambiguous, conflicts, nameLimits, globalLimits, traceGaps, rootChanges;
     static bool Same(string a, string b) { return String.Equals(a,b,StringComparison.OrdinalIgnoreCase); }
     static string[] Roots(string[] roots)
     {
@@ -117,6 +117,7 @@ public sealed class UsbAuditTransferMatcher
     {
         objects.Clear(); fileKeys.Clear(); processes.Clear(); ready.Clear(); bucketCount = 0;
         Array.Clear(admission,0,admission.Length);
+        lastPrune=0;
     }
     void Gap(long ticks)
     {
@@ -180,6 +181,20 @@ public sealed class UsbAuditTransferMatcher
             Observe(file,pid,ticks,false,recordId);
         }
     }
+    public void ResetAuditedWrites()
+    {
+        lock (gate) {
+            foreach (var names in processes.Values) {
+                foreach (var bucket in names.Values) {
+                    // Новая версия журнала может повторно использовать номера Security.
+                    // Сохраняем записи, которые подтверждены файловыми событиями ядра.
+                    bucket.Writes.RemoveAll(w => !w.KernelWrite);
+                    bucket.Settled.RemoveAll(w => !w.KernelWrite);
+                    foreach (var write in bucket.Writes) write.SecurityId = 0;
+                }
+            }
+        }
+    }
     void Observe(FileName file,int pid,long ticks,bool read,long securityId)
     {
         Dictionary<string,Bucket> names;
@@ -191,7 +206,8 @@ public sealed class UsbAuditTransferMatcher
             // до истечения окна, в том числе для запоздавшего события 4663.
             int slot=(StringComparer.OrdinalIgnoreCase.GetHashCode(file.Leaf)^pid)&(admission.Length-1);
             if(ticks<admission[slot] || bucketCount>=16384) {
-                if(ticks>=admission[slot]) {globalLimits++;lost=true;}
+                if(ticks>=admission[slot]) globalLimits++;
+                if (!read) lost=true;
                 admission[slot]=Math.Max(admission[slot],ticks+AuditLag+Window); return;
             }
             if(names==null) processes.Add(pid,names = new Dictionary<string,Bucket>(StringComparer.OrdinalIgnoreCase));
@@ -200,16 +216,27 @@ public sealed class UsbAuditTransferMatcher
         bucket.Last = Math.Max(bucket.Last,ticks);
         // Популярные имена (например index.js в разных каталогах) могут быть
         // неоднозначны для одного процесса. Изолируем только это имя и PID.
-        if (ticks < bucket.SuppressUntil) { bucket.SuppressUntil = Math.Max(bucket.SuppressUntil,ticks+Window); return; }
+        if (ticks < bucket.SuppressUntil) {
+            bucket.SuppressUntil = Math.Max(bucket.SuppressUntil,ticks+Window);
+            if (!read) lost=true;
+            return;
+        }
         if ((bucket.Reads.Count>=32 && read && !bucket.Reads.ContainsKey(file.Path)) || bucket.Writes.Count+bucket.Settled.Count>64) {
-            nameLimits++;lost=true;bucket.Reads.Clear();bucket.Writes.Clear();bucket.Settled.Clear();bucket.SuppressUntil=ticks+Window;return;
+            nameLimits++;
+            if (!read || bucket.Writes.Count!=0) lost=true;
+            bucket.Reads.Clear();
+            bucket.Writes.Clear();
+            bucket.Settled.Clear();
+            bucket.SuppressUntil=ticks+Window;
+            return;
         }
         if (read) {
             ReadHistory history;
             if(!bucket.Reads.TryGetValue(file.Path,out history)) bucket.Reads[file.Path]=history=new ReadHistory();
             history.Observe(ticks);
+            // Порядок доставки ETW может отличаться от времени самих операций.
             foreach (var w in bucket.Writes)
-                if (ticks >= w.First-Window && ticks <= w.Last+Window) w.Consider(file.Path,ticks);
+                if (ticks >= w.First-Window && ticks <= w.Last) w.Consider(file.Path,ticks);
         } else {
             // Security может доставить начало длительной записи после последнего блока ETW.
             if (securityId>0 && bucket.Settled.Any(s=>s.Matches(file.Path,ticks))) return;
@@ -237,6 +264,8 @@ public sealed class UsbAuditTransferMatcher
             // ни одного файлового события, поэтому окно замыкаем также по часам.
             long cutoff = now - 2*TimeSpan.TicksPerSecond - Window;
             long retained = now - AuditLag - Window - 2*TimeSpan.TicksPerSecond;
+            bool prune=now-lastPrune>=5*TimeSpan.TicksPerSecond;
+            if (prune) lastPrune=now;
             foreach (var names in processes.Values) {
                 foreach (var bucket in names.Values) {
                     for (int i=bucket.Writes.Count-1; i>=0; i--) {
@@ -254,15 +283,17 @@ public sealed class UsbAuditTransferMatcher
                         // начала записи не должно заново выбрать один из источников.
                         if (w.Source!=null) bucket.Settled.Add(w);
                     }
+                    if (!prune) continue;
                     foreach(var h in bucket.Reads.Values) h.Prune(retained);
                     foreach (var r in bucket.Reads.Where(x=>x.Value.Empty).Select(x=>x.Key).ToArray()) bucket.Reads.Remove(r);
                     bucket.Settled.RemoveAll(w=>w.Last<retained);
                 }
+                if (!prune) continue;
                 foreach (var name in names.Where(n=>n.Value.Last < retained && n.Value.Writes.Count==0).Select(n=>n.Key).ToArray()) {
                     names.Remove(name);bucketCount--;
                 }
             }
-            foreach (int pid in processes.Where(p=>p.Value.Count==0).Select(p=>p.Key).ToArray()) processes.Remove(pid);
+            if (prune) foreach (int pid in processes.Where(p=>p.Value.Count==0).Select(p=>p.Key).ToArray()) processes.Remove(pid);
             var result=ready.ToArray();ready.Clear();return result;
         }
     }
@@ -284,6 +315,7 @@ public sealed class UsbAuditTransferObserver : IDisposable
     public UsbAuditShellOperation[] DrainShell() { return shell.Drain(); }
     public bool TakeShellLoss() { return shell.TakeLoss(); }
     public void RecordAuditedUsbWrite(string ntPath,int pid,long ticks,long recordId) {matcher.RecordAuditedUsbWrite(ntPath,pid,ticks,recordId);}
+    public void ResetAuditedWrites() { matcher.ResetAuditedWrites(); }
     public void UpdateRoots(string[] usbNtRoots,string[] fixedNtRoots) {
         matcher.UpdateRoots(usbNtRoots,fixedNtRoots);shell.UpdateRoots(usbNtRoots,fixedNtRoots);
     }

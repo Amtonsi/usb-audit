@@ -16,7 +16,7 @@ $initial=Get-UsbSnapshot
 if ($DeviceId -notlike 'USBSTOR\Disk*' -or !$initial.ContainsKey($DeviceId)) { throw 'Тестовый USB-диск отсутствует' }
 $disk=$initial[$DeviceId]
 $letter=$disk.volumes | Where-Object letter | Select-Object -First 1 -ExpandProperty letter
-if (!$letter -or [UsbAuditNative]::ProbeRoot($letter+'\') -ne 0) { throw 'Нет исходного доступа к тестовому USB-диску' }
+if (!$letter -or !(Test-Path -LiteralPath ($letter+'\') -PathType Container)) { throw 'Нет исходного доступа к тестовому USB-диску' }
 $base='HKLM:\SOFTWARE\Policies\Microsoft\Windows\DeviceInstall'
 $policy=Join-Path $base 'Restrictions'
 $list=Join-Path $policy 'DenyInstanceIDs'
@@ -93,7 +93,7 @@ finally {
         $snap=Get-UsbSnapshot
         if ($snap.ContainsKey($DeviceId)) {
             $v=$snap[$DeviceId].volumes | Where-Object letter | Select-Object -First 1
-            if ($v) { $result.finalRead=[UsbAuditNative]::ProbeRoot($v.letter+'\');if (!$result.finalRead) { break } }
+            if ($v -and (Test-Path -LiteralPath ($v.letter+'\') -PathType Container)) { $result.finalRead=0; break }
         }
         Start-Sleep -Seconds 1
     }

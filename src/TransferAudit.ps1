@@ -3,53 +3,37 @@
 Add-Type -TypeDefinition @'
 using System;
 using System.IO;
-using System.Text;
-using System.Diagnostics;
-using System.Threading.Tasks;
 using System.Collections.Generic;
-using System.Runtime.InteropServices;
-using System.Security.Cryptography;
-using Microsoft.Win32.SafeHandles;
 
 // Обработчик .NET принимает уведомления Windows независимо от цикла чтения Security.
-// На СНИ читаем относительные имена от дескриптора конкретного тома.
 public sealed class UsbAuditDestinationWatcher : IDisposable {
     public sealed class Notice {
-        public string Path, Change, OldPath;
+        public string Path, Change;
         public long Ticks;
     }
     readonly FileSystemWatcher watcher;
     readonly Queue<Notice> queue=new Queue<Notice>();
     readonly Queue<Notice> localChanges=new Queue<Notice>();
     string failure;
-    public UsbAuditDestinationWatcher(string path) : this(path,false) {}
-    public UsbAuditDestinationWatcher(string path,bool sourceVolume) {
+    public UsbAuditDestinationWatcher(string path) {
         watcher=new FileSystemWatcher(path);
         try {
             watcher.IncludeSubdirectories=true;
             watcher.NotifyFilter=NotifyFilters.FileName;
             watcher.InternalBufferSize=32*1024;
-            if (sourceVolume) {
-                watcher.NotifyFilter|=NotifyFilters.DirectoryName|NotifyFilters.LastWrite|NotifyFilters.Size;
-                watcher.Created+=(s,e)=>Add(e.Name,"created",null);
-                watcher.Changed+=(s,e)=>Add(e.Name,"changed",null);
-                watcher.Deleted+=(s,e)=>Add(e.Name,"deleted",null);
-                watcher.Renamed+=(s,e)=>Add(e.Name,"renamed",e.OldName);
-            } else {
-                watcher.NotifyFilter|=NotifyFilters.LastWrite|NotifyFilters.Size;
-                watcher.Created+=(s,e)=>Add(e.FullPath,"Created",null);
-                watcher.Renamed+=(s,e)=>Add(e.FullPath,"Renamed",null);
-                watcher.Changed+=(s,e)=>RememberChange(e.FullPath);
-            }
+            watcher.NotifyFilter|=NotifyFilters.LastWrite|NotifyFilters.Size;
+            watcher.Created+=(s,e)=>Add(e.FullPath,"Created");
+            watcher.Renamed+=(s,e)=>Add(e.FullPath,"Renamed");
+            watcher.Changed+=(s,e)=>RememberChange(e.FullPath);
             watcher.Error+=(s,e)=>{lock(queue) { failure=e.GetException().Message; queue.Clear(); localChanges.Clear(); }};
             watcher.EnableRaisingEvents=true;
         } catch { watcher.Dispose(); throw; }
     }
-    void Add(string path,string change,string oldPath) {
+    void Add(string path,string change) {
         lock(queue) {
             if(failure!=null) return;
             if(queue.Count>=512) {failure="Переполнение очереди наблюдения"; queue.Clear(); return;}
-            queue.Enqueue(new Notice {Path=path,Change=change,OldPath=oldPath,Ticks=DateTime.UtcNow.Ticks});
+            queue.Enqueue(new Notice {Path=path,Change=change,Ticks=DateTime.UtcNow.Ticks});
         }
     }
     // Изменения в выбранной локальной папке помогают подтвердить только точное
@@ -79,148 +63,25 @@ public sealed class UsbAuditDestinationWatcher : IDisposable {
     public void Dispose() {watcher.Dispose();}
 }
 
-public static class UsbAuditFileComparison {
-    const int MaxBytes = 4 * 1024 * 1024;
-    static readonly Queue<long> attempts = new Queue<long>();
-    static Task<string> worker;
-    [StructLayout(LayoutKind.Sequential)]
-    struct FileInfo {
-        public uint Attributes;
-        public System.Runtime.InteropServices.ComTypes.FILETIME Created, Accessed, Written;
-        public uint Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow;
-    }
-    [DllImport("kernel32.dll", SetLastError=true)]
-    static extern bool GetFileInformationByHandle(SafeFileHandle file, out FileInfo value);
-    [DllImport("kernel32.dll", CharSet=CharSet.Unicode)]
-    static extern uint GetFinalPathNameByHandle(SafeFileHandle file, StringBuilder name, uint size, uint flags);
-    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
-    static extern SafeFileHandle CreateFile(string name,uint access,uint share,IntPtr security,uint mode,uint flags,IntPtr template);
-    [StructLayout(LayoutKind.Sequential)]
-    struct BasicInfo { public long Created,Accessed,Written,Changed; public uint Attributes; }
-    [DllImport("kernel32.dll", SetLastError=true)]
-    static extern bool GetFileInformationByHandleEx(SafeFileHandle file,int kind,out BasicInfo value,uint size);
-    public sealed class TargetInfo { public long Length,ChangeTicks; }
-    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
-    static extern uint GetFileAttributesW(string fileName);
-
-    // Проверяем отсутствие по привязанному имени самого тома. Отказ в доступе,
-    // извлечение диска и сетевой путь не являются подтверждением удаления файла.
-    public static bool IsAbsentOnMountedVolume(string expected) {
-        if(String.IsNullOrEmpty(expected)) return false;
-        string path;
-        int start;
-        if(expected.StartsWith(@"\\?\Volume{",StringComparison.OrdinalIgnoreCase)) { path=expected; start=4; }
-        else if(expected.StartsWith(@"\Device\HarddiskVolume",StringComparison.OrdinalIgnoreCase)) {
-            path=@"\\?\GLOBALROOT"+expected; start=@"\\?\GLOBALROOT\Device\".Length;
-        } else return false;
-        int split=path.IndexOf('\\',start);
-        if(split<0 || split==path.Length-1 || GetFileAttributesW(path)!=UInt32.MaxValue) return false;
-        int err=Marshal.GetLastWin32Error();
-        if(err!=2 && err!=3) return false;
-        uint root=GetFileAttributesW(path.Substring(0,split+1));
-        return root!=UInt32.MaxValue && (root & 16)!=0;
-    }
-
-    // Проверяем тот самый файл по имени тома, даже если буква уже перешла другому диску.
-    // FILE_READ_ATTRIBUTES не читает данные и не создаёт обращений к содержимому файла.
-    public static TargetInfo InspectTarget(string path,string expectedVolumePath) {
-        try {
-            if(String.IsNullOrEmpty(expectedVolumePath) || !OrdinaryPath(path)) return null;
-            using(var h=CreateFile(path,0x80,7,IntPtr.Zero,3,0x00200000,IntPtr.Zero)) {
-                FileInfo info;
-                if(h.IsInvalid || !GetFileInformationByHandle(h,out info) || (info.Attributes & 0x410)!=0) return null;
-                var actual=new StringBuilder(32768);
-                uint format=expectedVolumePath.StartsWith(@"\\?\Volume{",StringComparison.OrdinalIgnoreCase) ? 1u : 2u;
-                uint n=GetFinalPathNameByHandle(h,actual,(uint)actual.Capacity,format);
-                if(n==0 || n>=actual.Capacity || !String.Equals(actual.ToString(),expectedVolumePath,StringComparison.OrdinalIgnoreCase)) return null;
-                BasicInfo basic;
-                long changed=0;
-                if(GetFileInformationByHandleEx(h,0,out basic,(uint)Marshal.SizeOf(typeof(BasicInfo))) && basic.Changed>0)
-                    changed=DateTime.FromFileTimeUtc(basic.Changed).Ticks;
-                return new TargetInfo {Length=((long)info.SizeHigh<<32) | info.SizeLow,ChangeTicks=changed};
-            }
-        } catch(Exception) { return null; }
-    }
-
-    // Не хешируем объекты за точками повторной обработки, временные облачные файлы и тома по UNC.
-    static bool OrdinaryPath(string path) {
-        if (String.IsNullOrEmpty(path) || path.Length < 4 || path[1]!=':' || path[2]!='\\'
-            || path.IndexOf(':',2)>=0 || !String.Equals(Path.GetFullPath(path),path,StringComparison.OrdinalIgnoreCase)) return false;
-        for (string item=path; item!=null; item=Path.GetDirectoryName(item)) {
-            if (((uint)File.GetAttributes(item) & (0x400u | 0x1000u | 0x40000u | 0x400000u)) != 0) return false;
-        }
-        return true;
-    }
-    static bool Inspect(FileStream stream, string expected, out FileInfo info) {
-        if (!GetFileInformationByHandle(stream.SafeFileHandle, out info) || (info.Attributes & 0x410u)!=0) return false;
-        var name=new StringBuilder(32768);
-        uint count=GetFinalPathNameByHandle(stream.SafeFileHandle,name,(uint)name.Capacity,0);
-        return count>0 && count<name.Capacity && String.Equals(name.ToString(),@"\\?\"+expected,StringComparison.OrdinalIgnoreCase);
-    }
-    static bool Stable(FileStream stream, FileInfo before) {
-        FileInfo after;
-        return GetFileInformationByHandle(stream.SafeFileHandle,out after) && before.SizeHigh==after.SizeHigh
-            && before.SizeLow==after.SizeLow && before.Written.dwHighDateTime==after.Written.dwHighDateTime
-            && before.Written.dwLowDateTime==after.Written.dwLowDateTime;
-    }
-    static string Digest(FileStream stream, uint size, Stopwatch clock) {
-        var buffer=new byte[64*1024];
-        using (var hash=SHA256.Create()) {
-            uint total=0;
-            while(total<size) {
-                if(clock.ElapsedMilliseconds>700) return null;
-                int n=stream.Read(buffer,0,(int)Math.Min((uint)buffer.Length,size-total));
-                if(n==0) return null;
-                hash.TransformBlock(buffer,0,n,buffer,0);
-                total+=(uint)n;
-            }
-            hash.TransformFinalBlock(buffer,0,0);
-            return BitConverter.ToString(hash.Hash).Replace("-","").ToLowerInvariant();
-        }
-    }
-    static bool SourceVolumeMatches(FileStream stream,string expected) {
-        if(String.IsNullOrEmpty(expected)) return false;
-        var actual=new StringBuilder(32768);
-        uint flags=expected.StartsWith(@"\\?\Volume{",StringComparison.OrdinalIgnoreCase) ? 1u : 2u;
-        uint n=GetFinalPathNameByHandle(stream.SafeFileHandle,actual,(uint)actual.Capacity,flags);
-        return n>0 && n<actual.Capacity && String.Equals(actual.ToString(),expected,StringComparison.OrdinalIgnoreCase);
-    }
-    static string Compare(string from,string to,string expected,Stopwatch clock) {
-        try {
-            if (clock.ElapsedMilliseconds>150 || !OrdinaryPath(from) || !OrdinaryPath(to)) return null;
-            const FileShare share=FileShare.ReadWrite|FileShare.Delete;
-            using(var a=new FileStream(from,FileMode.Open,FileAccess.Read,share))
-            using(var b=new FileStream(to,FileMode.Open,FileAccess.Read,share)) {
-                FileInfo left,right;
-                // Буква может перейти другому диску между опросом и открытием файла.
-                if(!SourceVolumeMatches(a,expected) || !Inspect(a,from,out left) || !Inspect(b,to,out right)) return null;
-                if(left.Volume==right.Volume && left.IndexHigh==right.IndexHigh && left.IndexLow==right.IndexLow) return null;
-                long length=((long)left.SizeHigh<<32) | left.SizeLow;
-                long targetLength=((long)right.SizeHigh<<32) | right.SizeLow;
-                if(length!=targetLength || length==0 || length>MaxBytes)
-                    return String.Format(System.Globalization.CultureInfo.InvariantCulture,"sizes:{0}:{1}",length,targetLength);
-                var h1=Digest(a,left.SizeLow,clock);
-                var h2=h1==null ? null : Digest(b,right.SizeLow,clock);
-                if(h2==null || !Stable(a,left) || !Stable(b,right)) return null;
-                return h1==h2 ? h1 : "different";
-            }
-        } catch (Exception) { return null; }
-    }
-    // Если носитель занят, быстрый сбор событий продолжается. Одновременно работает не более одной проверки.
-    public static string TryCompare(string from,string to,string expected) {
-        lock (attempts) {
-            long now=Stopwatch.GetTimestamp(), minute=60*Stopwatch.Frequency;
-            while(attempts.Count>0 && now-attempts.Peek()>minute) attempts.Dequeue();
-            if ((worker!=null && !worker.IsCompleted) || attempts.Count>=8) return null;
-            attempts.Enqueue(now);
-            var clock=Stopwatch.StartNew();
-            worker=Task.Factory.StartNew(() => Compare(from,to,expected,clock), System.Threading.CancellationToken.None,
-                                        TaskCreationOptions.None, TaskScheduler.Default);
-            return worker.Wait(150) ? worker.Result : null;
-        }
-    }
-}
 '@
+
+# Сопоставляем локальные пути по данным инвентаризации Windows, без открытия томов.
+function Get-LocalTransferRoots {
+    $roots=@{}
+    foreach ($disk in (Get-CimInstance Win32_DiskDrive -Property Index,InterfaceType,PNPDeviceID)) {
+        if (!$disk.PNPDeviceID -or $disk.InterfaceType -notin 'IDE','SCSI','SATA','SAS','NVMe' -or (Test-UsbDisk $disk)) { continue }
+        foreach ($volume in (Get-DiskVolumes $disk)) {
+            $paths=@($volume.paths | ForEach-Object { $_.TrimEnd('\') })
+            $mounts=@($paths | Where-Object { $_ -match '^[A-Z]:(\\|$)' } | Sort-Object Length)
+            if (!$mounts.Count) { continue }
+            foreach ($mount in $mounts) { $roots[$mount]=$mount }
+            foreach ($alias in $paths) {
+                if ($alias -match '^(\\\\\?\\Volume\{|\\Device\\HarddiskVolume\d+$)') { $roots[$alias]=$mounts[0] }
+            }
+        }
+    }
+    return $roots
+}
 
 function Get-TransferFolders([string]$Config) {
     if (![IO.File]::Exists($Config)) { return }
@@ -231,7 +92,7 @@ function Get-TransferFolders([string]$Config) {
         if ($folder -notmatch '^[A-Z]:\\' -or $folder.Substring(2).Contains(':')) { continue }
         $folder=[IO.Path]::GetFullPath($folder).TrimEnd('\')
         $device=[UsbAuditNative]::NtName($folder.Substring(0,2))
-        [pscustomobject]@{dos=$folder;nt=if ($device) { $device+$folder.Substring(2) }}
+        [pscustomobject]@{dos=$folder;root=$device;nt=if ($device) { $device+$folder.Substring(2) }}
     }
 }
 
@@ -280,19 +141,6 @@ function ConvertTo-TransferSource([string]$Path,$Session,[datetime]$When) {
     return $Path
 }
 
-function Get-TransferVolumePath([string]$Path,$Session) {
-    if ($Path -notmatch '^[A-Z]:\\') { return }
-    foreach ($volume in $Session.volumes) {
-        if ($volume.letter -ne $Path.Substring(0,2)) { continue }
-        $nt=$null
-        foreach ($alias in $volume.paths) {
-            if ($alias.StartsWith('\\?\Volume{',[StringComparison]::OrdinalIgnoreCase)) { return $alias.TrimEnd('\')+$Path.Substring(2) }
-            if ($alias.StartsWith('\Device\HarddiskVolume',[StringComparison]::OrdinalIgnoreCase)) { $nt=$alias }
-        }
-        if ($nt) { return $nt.TrimEnd('\')+$Path.Substring(2) }
-    }
-}
-
 function Test-TransferSessionNear([datetime]$When) {
     foreach ($session in $state.sessions) {
         if ((Get-Instant $session.start) -le $When.AddSeconds($script:transferWindow) -and
@@ -306,7 +154,6 @@ function Initialize-TransferQueue {
     if (!$state.PSObject.Properties['transferGapUntil']) { $state | Add-Member NoteProperty transferGapUntil '' }
     $script:transferWindow=8
     $script:folderWatches=@{}
-    $script:usbNoticeStarts=@{}
     $script:watchRetry=@{}
     $script:transferWatchDirty=$false
     $script:localRoots=@{}
@@ -317,6 +164,7 @@ function Initialize-TransferQueue {
     $script:lastLocalScan=[datetime]::MinValue
     $script:traceRetry=[datetime]::MinValue
     $script:transferEvents=[Collections.Generic.List[object]]::new()
+    $script:transferQueueAllProtected=$false
     foreach ($row in $state.transferEvents) { if ($row) { $script:transferEvents.Add($row) } }
     $state.transferEvents=$script:transferEvents
 }
@@ -325,8 +173,23 @@ function Update-TransferWatchers([bool]$Connected,[datetime]$Now) {
     foreach ($folder in $script:transferFolders) {
         $path=$folder.dos
         $watch=$script:folderWatches[$path]
+        $drive=$path.Substring(0,2)
+        $nt=[UsbAuditNative]::NtName($drive)
+        if (!$nt -or $nt -ne $folder.root -or
+            $script:localRoots[$nt] -ne $drive -or (Find-Session $path $Now)) {
+            if ($watch) { $watch.Dispose(); $script:folderWatches.Remove($path) }
+            continue
+        }
         if (!$watch -and $Connected -and (!$script:watchRetry[$path] -or $script:watchRetry[$path] -le $Now)) {
             try {
+                # Проверяем родителей сверху вниз, чтобы не пройти по ссылке к СНИ.
+                $directory=$drive+'\'
+                foreach ($part in ($path.Substring(3) -split '\\')) {
+                    $directory=Join-Path $directory $part
+                    if ((Get-Item -LiteralPath $directory -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                        throw "Папка назначения перенаправлена: $directory"
+                    }
+                }
                 $watch=[UsbAuditDestinationWatcher]::new($path)
                 $script:folderWatches[$path]=$watch
             } catch {
@@ -344,7 +207,7 @@ function Update-TransferWatchers([bool]$Connected,[datetime]$Now) {
                 if (!$destination) { continue }
                 $when=[datetime]::new($notice.Ticks,[DateTimeKind]::Utc)
                 if (Test-TransferSessionNear $when) {
-                    Test-TransferCapacity $when
+                    if (!(Reserve-TransferSlot $when)) { continue }
                     $script:transferEvents.Add([pscustomobject]@{kind='watch';path=$destination;folder=$path;change=$notice.Change;
                         key='watch|'+[IO.Path]::GetFileName($destination);ticks=$notice.Ticks;rid=('watch-'+[guid]::NewGuid())})
                     $script:transferWatchDirty=$true
@@ -358,29 +221,54 @@ function Update-TransferWatchers([bool]$Connected,[datetime]$Now) {
     }
 }
 
-function Test-TransferCapacity([datetime]$When) {
-    if ($script:transferEvents.Count -lt 1024) { return }
-    $script:transferEvents.Clear()
-    $script:usbNoticeStarts.Clear()
-    $state.transferGapUntil=Get-UtcText $When.AddSeconds($script:transferWindow)
+function Reserve-TransferSlot([datetime]$When,[switch]$Independent) {
+    if ($script:transferEvents.Count -lt 1024) {
+        $script:transferQueueAllProtected=$false
+        return $true
+    }
+
+    $latestTicks=$When.Ticks
+    if (!$script:transferQueueAllProtected) {
+        # Поздно доставленное событие может быть старше всех вытесняемых записей.
+        foreach ($item in $script:transferEvents) { $latestTicks=[Math]::Max($latestTicks,[long]$item.ticks) }
+        $removed=$script:transferEvents.RemoveAll([Predicate[object]]{
+            param($edge)
+            !$edge.published -and ($edge.kind -notin 'kernel','kernelDone' -or $edge.auditedOnly)
+        })
+        if ($removed) { $script:transferWatchDirty=$true }
+        # При очередном чтении не пересматриваем все подтверждённые пары.
+        $script:transferQueueAllProtected=$script:transferEvents.Count -eq 1024
+    }
+    $gap=[datetime]::new($latestTicks,[datetimekind]::Utc).AddSeconds($script:transferWindow)
+    if (!$state.transferGapUntil -or (Get-Instant $state.transferGapUntil) -lt $gap) {
+        $state.transferGapUntil=Get-UtcText $gap
+        $script:transferWatchDirty=$true
+    }
+
     Add-Notice 'transfer-capacity' 'Превышен буфер сопоставления файлов. Часть переносов между компьютером и СНИ могла остаться без привязки.'
+    if ($script:transferEvents.Count -lt 1024) { return $true }
+    if (!$Independent) { return $false }
+
+    $discard=$script:transferEvents.FindIndex([Predicate[object]]{param($edge) [bool]$edge.published})
+    $script:transferEvents.RemoveAt([Math]::Max(0,$discard))
+    return $true
 }
 
 function Add-TransferObservation([string]$Kind,[string]$Path,$Fields,$Session,[datetime]$When,[long]$RecordId,[switch]$ToUsb) {
     $leaf=[IO.Path]::GetFileName($Path)
+    $processId=ConvertFrom-AuditHex $Fields.ProcessId
     if (!$leaf -or $leaf.Contains(':') -or !$Fields.ProcessName -or !$Fields.SubjectUserSid -or
-        !$Fields.SubjectLogonId -or !$Fields.ProcessId -or $Fields.ProcessId -in '0','0x0') { return }
-    $key=@($Fields.SubjectUserSid,$Fields.SubjectLogonId,$Fields.ProcessId,$Fields.ProcessName,$leaf) -join '|'
+        !$Fields.SubjectLogonId -or !$processId) { return }
+    $key=@($Fields.SubjectUserSid,$Fields.SubjectLogonId,$processId,$Fields.ProcessName,$leaf) -join '|'
     $ticks=$When.Ticks
-    Test-TransferCapacity $When
+    if (!(Reserve-TransferSlot $When)) { return }
     $row=[pscustomobject]@{kind=$Kind;path=$Path;key=$key;ticks=$ticks;rid=$RecordId}
     # Направление в ключе исключает сопоставление встречных операций.
-    $row | Add-Member NoteProperty pidValue ([Convert]::ToUInt32($Fields.ProcessId,16))
+    $row | Add-Member NoteProperty pidValue $processId
     if ($ToUsb) {
         $row.key='toUsb|'+$key
         $row | Add-Member NoteProperty direction 'toUsb'
     }
-    if ($Session) { $row | Add-Member NoteProperty volumePath (Get-TransferVolumePath $Path $Session) }
     if ($Kind -eq 'read' -or $Session) {
         $account=$Fields.SubjectUserName
         if ($Fields.SubjectDomainName) { $account=$Fields.SubjectDomainName+'\'+$account }
@@ -390,43 +278,9 @@ function Add-TransferObservation([string]$Kind,[string]$Path,$Fields,$Session,[d
     $script:transferEvents.Add($row)
 }
 
-function Add-UsbDestinationNotice([string]$Path,$Session,[datetime]$When,[string]$Change,[string]$Uid,[string]$OldPath) {
-    $noticeKey=$Session.session+'|'+$Path
-    if ($OldPath) {$script:usbNoticeStarts.Remove($Session.session+'|'+$OldPath)}
-    if ($Change -eq 'deleted') {
-        $script:usbNoticeStarts.Remove($noticeKey)
-        $usbPath=ConvertTo-TransferSource $Path $Session $When
-        Test-TransferCapacity $When
-        $script:transferEvents.Add([pscustomobject]@{kind='removed';direction='toUsb';path=$usbPath;key='removed|'+$usbPath;ticks=$When.Ticks;
-            identity=[pscustomobject]@{session=$Session.session}})
-        $script:transferWatchDirty=$true
-        return
-    }
-    if ($Change -notin 'created','renamed','changed') {return}
-    # Одна запись, включая перезапись существующего файла, может породить серию
-    # Changed. Исходные уведомления сохраняются; для сопоставления достаточно первого.
-    if ($Change -eq 'changed' -and $script:usbNoticeStarts.ContainsKey($noticeKey)) {
-        $delta=$When.Ticks-[long]$script:usbNoticeStarts[$noticeKey]
-        if ($delta -ge 0 -and $delta -le 2*[timespan]::TicksPerSecond) {return}
-    }
-    $usbPath=ConvertTo-TransferSource $Path $Session $When
-    $leaf=[IO.Path]::GetFileName($usbPath)
-    if (!$leaf -or $leaf.Contains(':')) { return }
-    Test-TransferCapacity $When
-    if ($script:usbNoticeStarts.Count -ge 1024) {$script:usbNoticeStarts.Clear()}
-    $script:usbNoticeStarts[$noticeKey]=$When.Ticks
-    $name=@{created='Created';renamed='Renamed';changed='Changed'}[$Change]
-    $identity=[pscustomobject]@{session=$Session.session;deviceId=$Session.deviceId;serial=$Session.serial;model=$Session.model}
-    $script:transferEvents.Add([pscustomobject]@{kind='watch';direction='toUsb';path=$usbPath;change=$name;
-        key='toUsb|watch|'+$leaf;ticks=$When.Ticks;rid=$Uid;identity=$identity;volumePath=Get-TransferVolumePath $usbPath $Session})
-    $script:transferWatchDirty=$true
-}
-
-# Привязка системного имени использует точку монтирования из данного сеанса.
-# Та же буква после повторного подключения может относиться к другому устройству.
 function Add-AuditedUsbWrite([string]$ObjectName,[string]$UsbPath,$Session,$Fields,[datetime]$When,[long]$RecordId) {
     if (!$script:kernelObserver -or !$Fields.ProcessId -or !$Session) {return}
-    $processId=[convert]::ToUInt32($Fields.ProcessId,16)
+    $processId=ConvertFrom-AuditHex $Fields.ProcessId
     if ($processId -le 4 -or $processId -gt [int]::MaxValue) {return}
     $native=$ObjectName
     if ($native -notmatch '^\\Device\\HarddiskVolume\d+\\.') {
@@ -441,29 +295,13 @@ function Add-AuditedUsbWrite([string]$ObjectName,[string]$UsbPath,$Session,$Fiel
     catch {Add-Notice 'kernel-audited-write' ('Не удалось передать событие записи СНИ для сопоставления: '+$_.Exception.GetBaseException().Message)}
 }
 
-function Get-TransferDigest($Usb,$LocalPath,[datetime]$When) {
-    $now=[datetime]::UtcNow
-    $current=Find-Session $Usb.path $now
-    $sameVolume=$current -and $current.session -eq $Usb.identity.session -and !$current.firstAbsent -and !$current.removalSignal
-    # Бит чтения файла в событии 4663 совпадает с битом перечисления каталога.
-    # Проверяем тип только у кандидатов на перенос; извлечённый том по старой букве не открываем.
-    if ([IO.Directory]::Exists($LocalPath) -or ($sameVolume -and $Usb.path -match '^[A-Z]:\\' -and [IO.Directory]::Exists($Usb.path))) {
-        return 'directory'
-    }
-    if ($Usb.volumePath -and $sameVolume -and ($now-$When).TotalSeconds -le 45) {
-        # Первый дескриптор всегда принадлежит USB и проверяется по системному имени тома.
-        return [UsbAuditFileComparison]::TryCompare($Usb.path,$LocalPath,$Usb.volumePath)
-    }
-}
-
 function New-TransferFields($Read,$Edge,[string]$Evidence) {
     $usb=if ($Edge.direction -eq 'toUsb') {$Edge} else {$Read}
     $identity=$usb.identity
     $fields=@{session=$identity.session;deviceId=$identity.deviceId;serial=$identity.serial;model=$identity.model
         account=$Read.identity.account;process=$Read.identity.process;path=$usb.path;destination=$Edge.path;evidence=$Evidence
-        sourceRecordId=$Read.rid;logEpoch=$state.logEpoch}
+        sourceRecordId=$Read.rid;logEpoch=$state.logEpoch;direction=if ($Edge.direction -eq 'toUsb') {'toUsb'} else {'fromUsb'}}
     if ($Edge.direction -eq 'toUsb') {
-        $fields.direction='toUsb'
         $fields.localPath=$Read.path
         $fields.sourcePath=$Read.path
     }
@@ -487,12 +325,13 @@ function Add-KernelTransfer($Pair) {
     $local=ConvertTo-LocalReadPath $Pair.SourceNt $readAt
     if (!$local -or (Find-Session $Pair.SourceNt $readAt)) {return}
     $usb=ConvertTo-TransferSource $Pair.DestinationNt $owner $when
-    Test-TransferCapacity $when
+    $auditedOnly=[long]$Pair.SecurityWriteId -gt 0 -and !$Pair.HasKernelWrite
+    if (!(Reserve-TransferSlot $when -Independent:(!$auditedOnly))) { return }
     $identity=[pscustomobject]@{session=$owner.session;deviceId=$owner.deviceId;serial=$owner.serial;model=$owner.model}
     $script:transferEvents.Add([pscustomobject]@{kind='kernel';direction='toUsb';path=$usb;localPath=$local;usbNtPath=$Pair.DestinationNt;
         key='kernel|'+[IO.Path]::GetFileName($usb);ticks=$Pair.WriteTicks;readTicks=$Pair.ReadTicks;
-        pidValue=$Pair.ProcessId;rid=[guid]::NewGuid().ToString();identity=$identity;volumePath=Get-TransferVolumePath $usb $owner
-        securityWriteId=[long]$Pair.SecurityWriteId;auditedOnly=([long]$Pair.SecurityWriteId -gt 0 -and !$Pair.HasKernelWrite)})
+        pidValue=$Pair.ProcessId;rid=[guid]::NewGuid().ToString();identity=$identity
+        securityWriteId=[long]$Pair.SecurityWriteId;auditedOnly=$auditedOnly})
     $script:transferWatchDirty=$true
 }
 
@@ -517,7 +356,7 @@ function Add-ShellTransfer($Operation) {
         $destination=$local
     }
     if (!$local -or !$usb -or $usb -notmatch '^[A-Z]:\\.' -or ![IO.Path]::GetFileName($usb)) {return}
-    Test-TransferCapacity $when
+    if (!(Reserve-TransferSlot $when)) { return }
     $identity=[pscustomobject]@{session=$owner.session;deviceId=$owner.deviceId;serial=$owner.serial;model=$owner.model}
     $script:transferEvents.Add([pscustomobject]@{kind='shell';key='shell|'+$destination;ticks=$Operation.Ticks;path=$destination;
         usbPath=$usb;localPath=$local;destinationNt=$Operation.DestinationNt;identity=$identity;direction=$direction;
@@ -529,9 +368,10 @@ function Add-ShellTransfer($Operation) {
 # именем, в том числе пустой, не считается самостоятельным подтверждением.
 function Complete-ShellTransfers($ByDestination,[long]$WatermarkTicks,[long]$Gap) {
     $distance=2*[timespan]::TicksPerSecond
-    $lastChance=$WatermarkTicks-$script:transferWindow*[timespan]::TicksPerSecond
+    $confirmationDelay=($script:transferWindow+2)*[timespan]::TicksPerSecond
+    $lastChance=$WatermarkTicks-2*$script:transferWindow*[timespan]::TicksPerSecond
     foreach ($shell in $script:transferEvents) {
-        if ($shell.kind -notin 'shell','shellWait' -or $shell.ticks -gt $WatermarkTicks-$distance) {continue}
+        if ($shell.kind -notin 'shell','shellWait' -or $shell.ticks -gt $WatermarkTicks-$confirmationDelay) {continue}
         $retry=$shell.kind -eq 'shellWait'
         $shell.kind='shellDone'
         if ($shell.ticks -le $Gap) {continue}
@@ -554,19 +394,18 @@ function Complete-ShellTransfers($ByDestination,[long]$WatermarkTicks,[long]$Gap
             if ($replaced) {continue}
         }
         $when=[datetime]::new([long]$shell.ticks,[datetimekind]::Utc)
-        $now=[datetime]::UtcNow
-        $current=Find-Session $shell.usbPath $now
-        if (!$current -or $current.firstAbsent -or $current.removalSignal -or $current.session -ne $shell.identity.session) {continue}
+        $current=Find-Session $shell.usbPath $when
+        if (!$current -or $current.session -ne $shell.identity.session) {continue}
         $toUsb=$shell.direction -eq 'toUsb'
-        $target=[UsbAuditFileComparison]::InspectTarget($shell.path,$shell.destinationNt)
-        if (!$target -or $target.Length -ne $shell.fileSize) {
-            if ($shell.ticks -gt $lastChance) {$shell.kind='shellWait'}
-            continue
-        }
         $observations=@($peers | Where-Object {($_.direction -eq 'toUsb') -eq $toUsb -and
             (!$toUsb -or $_.identity.session -eq $current.session)})
-        $writes=@($observations | Where-Object {$_.kind -in 'write','done'})
-        if (@($writes | Where-Object {$_.pidValue -ne $shell.pidValue}).Count) {continue}
+        $writes=@($observations | Where-Object {$_.kind -in 'write','done','kernel','kernelDone'})
+        # Пара ETW знает фактический источник. Совпадение PID и назначения
+        # не позволяет приписать запись другой команде того же Проводника.
+        if (@($writes | Where-Object {
+            $_.pidValue -ne $shell.pidValue -or
+            ($_.kind -in 'kernel','kernelDone' -and $_.localPath -ne $shell.localPath)
+        }).Count) {continue}
         $watch=@($observations | Where-Object {$_.kind -in 'watch','watchDone' -and $_.change -in 'Created','Changed','Renamed'})
         $localChanged=$false
         if (!$toUsb -and !$watch.Count) {
@@ -574,36 +413,17 @@ function Complete-ShellTransfers($ByDestination,[long]$WatermarkTicks,[long]$Gap
                 if ($folderWatch.ChangedNear($shell.path,$shell.ticks,$distance)) {$localChanged=$true;break}
             }
         }
-        # Для произвольной локальной папки проверяем ChangeTime NTFS по дескриптору
-        # назначения. Засчитываем только изменение ПОСЛЕ события в двухсекундном окне.
-        $recentLocal=(!$toUsb -and $target.ChangeTicks -gt $shell.ticks -and $target.ChangeTicks-$shell.ticks -le $distance)
-        if (!$writes.Count -and !$watch.Count -and !$localChanged -and !$recentLocal) {
-            # Следующий проход может принести запоздавшее событие, отметка
-            # времени которого по-прежнему должна попасть в исходное окно.
+        if (!$writes.Count -and !$watch.Count -and !$localChanged) {
             if ($shell.ticks -gt $lastChance) {$shell.kind='shellWait'}
             continue
-        }
-        $usbEdge=[pscustomobject]@{path=$shell.usbPath;identity=$shell.identity;volumePath=Get-TransferVolumePath $shell.usbPath $current}
-        $digest=Get-TransferDigest $usbEdge $shell.localPath $when
-        if ($digest -in 'directory','different') {continue}
-        if ($digest -match '^sizes:(\d+):(\d+)$' -and ($Matches[1] -ne $Matches[2] -or [long]$Matches[1] -ne $target.Length)) {continue}
-        if (!$writes.Count -and !$watch.Count -and !$localChanged) {
-            # Смена одних атрибутов без подтверждения второй стороны недостаточна.
-            if ($shell.operation -eq 'copy' -and $digest -notmatch '^[0-9a-f]{64}$|^sizes:0:0$') {continue}
-            if ($shell.operation -eq 'move') {
-                try { $null=[IO.File]::GetAttributes($shell.usbPath);continue }
-                catch [IO.FileNotFoundException] {}
-                catch {continue}
-            }
         }
         $fields=@{direction=$shell.direction;source='shellFileOperation';evidence='shellDestinationObserved';shellEventId=18905;
             operation=$shell.operation;sourcePath=if ($toUsb) {$shell.localPath} else {$shell.usbPath};
             destination=$shell.path;localPath=$shell.localPath;path=$shell.usbPath;processId=$shell.pidValue;
-            sourceBytes=$shell.fileSize;destinationBytes=$target.Length;
+            sourceBytes=$shell.fileSize;
             session=$current.session;deviceId=$current.deviceId;serial=$current.serial;model=$current.model}
-        if ($digest -match '^[0-9a-f]{64}$') {$fields.sha256=$digest}
-        if ($writes.Count) {
-            $writer=$writes[0]
+        $writer=$writes | Where-Object { $_.kind -in 'write','done' } | Select-Object -First 1
+        if ($writer) {
             $fields.destinationRecordId=$writer.rid
             $fields.logEpoch=$state.logEpoch
             if ($writer.identity.account) {$fields.account=$writer.identity.account;$fields.process=$writer.identity.process}
@@ -612,16 +432,17 @@ function Complete-ShellTransfers($ByDestination,[long]$WatermarkTicks,[long]$Gap
             $fields.destinationChange=$watch[0].change
             if ($toUsb) {$fields.destinationEventUid=$watch[0].rid}
         } elseif ($localChanged) {$fields.destinationChange='Changed'}
-        elseif (!$writes.Count) {$fields.destinationChange='ChangeTime'}
         New-Entry 'transfer' $when $fields
         $shell | Add-Member NoteProperty published $true
     }
 }
 
-function Test-ShellCoveredDestination($ByDestination,$Edge) {
+function Test-ShellDestination($ByDestination,$Edge,[switch]$Pending) {
     foreach ($item in $ByDestination[$Edge.path]) {
-        if ($item.kind -eq 'shellDone' -and $item.published -and ($item.direction -eq 'toUsb') -eq ($Edge.direction -eq 'toUsb') -and
+        $relevant = if ($Pending) { $item.kind -in 'shell','shellWait' } else { $item.kind -eq 'shellDone' -and $item.published }
+        if ($relevant -and ($item.direction -eq 'toUsb') -eq ($Edge.direction -eq 'toUsb') -and
             (!$Edge.identity.session -or $Edge.identity.session -eq $item.identity.session) -and
+            ($Pending -or $Edge.kind -notin 'kernel','kernelDone' -or $Edge.localPath -eq $item.localPath) -and
             [math]::Abs([long]$item.ticks-[long]$Edge.ticks) -le 2*[timespan]::TicksPerSecond) {return $true}
     }
     return $false
@@ -654,7 +475,7 @@ function Update-KernelTransferObserver([datetime]$Now) {
         if ($Now -lt $script:traceRetry) {return}
         $key=($usbRoots | Sort-Object -Unique) -join '|'
         if ($key -ne $script:traceRootKey -or ($Now-$script:lastLocalScan).TotalSeconds -ge 30) {
-            $script:localRoots=[UsbAuditNative]::LocalRoots()
+            $script:localRoots=Get-LocalTransferRoots
             $script:localAliases=@($script:localRoots.Keys | Sort-Object Length -Descending)
             $fixedRoots=@($script:localAliases | Where-Object {$_ -match '^\\Device\\HarddiskVolume\d+$' -and $_ -notin $usbRoots})
             if (!$fixedRoots.Count) {throw 'Не найдены доступные локальные тома с подтверждённой шиной.'}
@@ -706,31 +527,38 @@ function Complete-TransferObservations([datetime]$Watermark,[switch]$KernelOnly)
     Complete-ShellTransfers $byDestination $Watermark.Ticks $gap
     foreach ($edge in $script:transferEvents) {
         if ($KernelOnly -or $edge.kind -ne 'write' -or $edge.ticks -gt $cutoff) { continue }
+        if (Test-ShellDestination $byDestination $edge -Pending) { continue }
         $edge.kind='done'
-        if ($edge.ticks -le $gap -or (Test-ShellCoveredDestination $byDestination $edge)) { continue }
+        if ($edge.ticks -le $gap -or (Test-ShellDestination $byDestination $edge)) { continue }
         $candidates=@{}
         $repeat=$false
         foreach ($other in $groups[$edge.key]) {
             if ($other.rid -eq $edge.rid -or [math]::Abs([long]$other.ticks-[long]$edge.ticks) -gt $window) { continue }
             if ($other.kind -eq 'done' -and $other.path -eq $edge.path -and $other.identity.session -eq $edge.identity.session -and
                 [math]::Abs([long]$other.ticks-[long]$edge.ticks) -le [timespan]::TicksPerSecond*2) { $repeat=$true }
-            if ($other.kind -eq 'read' -and (Test-TransferReadInSession $other $edge)) { $candidates[$other.identity.session+'|'+$other.path]=$other }
+            if ($other.kind -eq 'read' -and $other.ticks -le $edge.ticks -and
+                (Test-TransferReadInSession $other $edge)) {
+                $candidates[$other.identity.session+'|'+$other.path]=$other
+            }
         }
         if ($repeat -or $candidates.Count -ne 1) { continue }
         $read=@($candidates.Values)[0]
         if ($edge.direction -eq 'toUsb') {
+            # При несовпадении исходников оставляем пару фактического ввода-вывода.
+            # Чтение одноимённого файла из Security само по себе слабее такой пары.
+            $kernelConflict=$byDestination[$edge.path] | Where-Object {
+                $_.kind -in 'kernel','kernelDone' -and $_.identity.session -eq $edge.identity.session -and
+                $_.pidValue -eq $edge.pidValue -and $_.localPath -ne $read.path -and
+                (!$_.auditedOnly -or $_.securityWriteId -eq $edge.rid) -and
+                [Math]::Abs([long]$_.ticks-[long]$edge.ticks) -le 2*[timespan]::TicksPerSecond
+            } | Select-Object -First 1
+            if ($kernelConflict) { continue }
             $k=$edge.identity.session+'|'+$edge.path+'|'+$read.path+'|'+$edge.pidValue
             if ($publishedKernel.ContainsKey($k) -and @($publishedKernel[$k] | Where-Object {[Math]::Abs($_-[long]$edge.ticks) -le $window}).Count) {continue}
         }
         $when=[datetime]::new([long]$edge.ticks,[DateTimeKind]::Utc)
         $fields=New-TransferFields $read $edge 'pairedAccess'
         $fields.destinationRecordId=$edge.rid
-        $digest=if ($edge.direction -eq 'toUsb') { Get-TransferDigest $edge $read.path $when } else { Get-TransferDigest $read $edge.path $when }
-        if ($digest -in 'different','directory') { continue }
-        if ($digest -match '^sizes:(\d+):(\d+)$') {
-            if ($Matches[1] -ne $Matches[2]) { continue }
-            $fields.sourceBytes=[long]$Matches[1]; $fields.destinationBytes=[long]$Matches[2]
-        } elseif ($digest) { $fields.evidence='matchingContent'; $fields.sha256=$digest }
         New-Entry 'transfer' $when $fields
         $edge | Add-Member NoteProperty published $true
         if ($edge.direction -eq 'toUsb') { $edge | Add-Member NoteProperty localPath $read.path }
@@ -744,26 +572,18 @@ function Complete-TransferObservations([datetime]$Watermark,[switch]$KernelOnly)
     }
     foreach ($edge in $script:transferEvents) {
         if ($edge.kind -ne 'kernel' -or $edge.ticks -gt $cutoff) { continue }
+        if (Test-ShellDestination $byDestination $edge -Pending) { continue }
         $edge.kind='kernelDone'
-        if ($edge.ticks -le $gap -or (Test-ShellCoveredDestination $byDestination $edge)) { continue }
+        if (($edge.auditedOnly -and $edge.ticks -le $gap) -or (Test-ShellDestination $byDestination $edge)) { continue }
         $peers=$byName[('toUsb|'+[IO.Path]::GetFileName($edge.path))]
         $near=@($peers | Where-Object {$_ -ne $edge -and $_.path -eq $edge.path -and $_.identity.session -eq $edge.identity.session -and
             [Math]::Abs([long]$_.ticks-[long]$edge.ticks) -le $window})
         $writer=@($near | Where-Object {$_.kind -in 'write','done' -and $_.pidValue -eq $edge.pidValue} | Sort-Object ticks)
         $observed=@($near | Where-Object {$_.kind -in 'watch','watchDone'})
-        # Проверка и удаление двух одноимённых файлов тоже могут породить пару
-        # Kernel-File и Changed. Ищем отдельное подтверждение записи или создания.
-        $created=@($observed | Where-Object {$_.change -in 'Created','Renamed'})
-        if (!$writer.Count -and !$created.Count) {
-            if (@($near | Where-Object {$_.kind -eq 'removed'}).Count -or
-                [UsbAuditFileComparison]::IsAbsentOnMountedVolume($edge.volumePath)) {continue}
-        }
+        if (@($near | Where-Object {$_.kind -eq 'removed'}).Count) {continue}
         # Пара 4663 сохраняет исходные номера Security. Второе основание не дублирует перенос.
         if (@($near | Where-Object {$_.published -and ($_.localPath -eq $edge.localPath -or $_.pidValue -eq $edge.pidValue)}).Count) {continue}
         $when=[datetime]::new([long]$edge.ticks,[datetimekind]::Utc)
-        $digest=Get-TransferDigest $edge $edge.localPath $when
-        if ($digest -in 'different','directory') {continue}
-        if ($digest -match '^sizes:(\d+):(\d+)$' -and $Matches[1] -ne $Matches[2]) {continue}
         if ($edge.auditedOnly) {
             $writer=@($writer | Where-Object {$_.rid -eq $edge.securityWriteId})
             if (!$writer.Count) {continue}
@@ -773,7 +593,6 @@ function Complete-TransferObservations([datetime]$Watermark,[switch]$KernelOnly)
             sourcePath=$edge.localPath;localPath=$edge.localPath;destination=$edge.path;path=$edge.path;usbNtPath=$edge.usbNtPath;
             kernelReadTime=Get-UtcText ([datetime]::new([long]$edge.readTicks,[datetimekind]::Utc));
             session=$edge.identity.session;deviceId=$edge.identity.deviceId;serial=$edge.identity.serial;model=$edge.identity.model}
-        if ($digest -match '^[a-fA-F0-9]{64}$') {$fields.sha256=$digest;$fields.evidence='kernelMatchingContent'}
         if ($writer.Count -and @($writer | ForEach-Object {$_.key} | Sort-Object -Unique).Count -eq 1) {
             $fields.destinationRecordId=$writer[0].rid
             $fields.logEpoch=$state.logEpoch
@@ -785,13 +604,12 @@ function Complete-TransferObservations([datetime]$Watermark,[switch]$KernelOnly)
         $edge | Add-Member NoteProperty published $true
     }
     foreach ($edge in $script:transferEvents) {
-        if ($KernelOnly -or $edge.kind -ne 'watch' -or $edge.ticks -gt $cutoff-$window) { continue }
+        if ($KernelOnly -or $edge.kind -ne 'watch' -or $edge.direction -eq 'toUsb' -or $edge.ticks -gt $cutoff-$window) { continue }
         $peers=$byName[([string]$edge.direction+'|'+[IO.Path]::GetFileName($edge.path))]
         $edge.kind='watchDone'
-        if ($edge.ticks -le $gap -or (Test-ShellCoveredDestination $byDestination $edge)) { continue }
+        if ($edge.ticks -le $gap -or (Test-ShellDestination $byDestination $edge)) { continue }
         $candidates=@{}
         $actors=@{}
-        $readIds=[Collections.Generic.HashSet[long]]::new()
         $otherWrite=$false
         foreach ($item in $peers) {
             if ([math]::Abs([long]$item.ticks-[long]$edge.ticks) -gt $window) {continue}
@@ -799,51 +617,33 @@ function Complete-TransferObservations([datetime]$Watermark,[switch]$KernelOnly)
             if ($item.kind -eq 'read' -and (Test-TransferReadInSession $item $edge)) {
                 $candidates[$item.identity.session+'|'+$item.path]=$item
                 $actors[$item.key]=$true
-                [void]$readIds.Add([long]$item.rid)
             }
         }
         if ($otherWrite -or $candidates.Count -ne 1) {continue}
         $read=@($candidates.Values)[0]
         $when=[datetime]::new([long]$edge.ticks,[DateTimeKind]::Utc)
-        $digest=if ($edge.direction -eq 'toUsb') { Get-TransferDigest $edge $read.path $when } else { Get-TransferDigest $read $edge.path $when }
-        if ($digest -in 'different','directory') {continue}
-        # SHA-256 связывает два файла, но не определяет, какой процесс выполнил перенос.
-        if (($actors.Count -gt 1 -or $edge.direction -eq 'toUsb') -and $digest -notmatch '^[a-fA-F0-9]{64}$') {continue}
+        if ($actors.Count -ne 1) { continue }
         $fields=New-TransferFields $read $edge 'observedCreation'
-        if ($actors.Count -gt 1) {
-            $fields.account=$null
-            $fields.process=$null
-            $fields.Remove('sourceRecordId')
-            $fields.sourceRecordIds=@($readIds | Sort-Object)
-        }
-        if ($digest -match '^sizes:(\d+):(\d+)$') {
-            $fields.sourceBytes=[long]$Matches[1]; $fields.destinationBytes=[long]$Matches[2]
-        } elseif ($digest) {
-            $fields.evidence='observedMatchingContent'
-            $fields.sha256=$digest
-        } else {
-            Add-Notice ('watch-verify-'+$edge.folder) ("Содержимое файла для папки «"+$edge.folder+"» проверить не удалось. Возможны ограничения доступа, размера, времени сверки или отключение СНИ.")
-        }
         $fields.destinationChange=$edge.change
-        if ($edge.direction -eq 'toUsb') { $fields.destinationEventUid=$edge.rid }
         New-Entry 'transfer' $when $fields
         $edge | Add-Member NoteProperty published $true
-        if ($edge.direction -eq 'toUsb') {$edge | Add-Member NoteProperty localPath $read.path}
     }
     # В личной папке Windows может запретить сборщику проверку результата. После
     # обычного окна сопоставления сохраняем ровно то, что сообщил Проводник.
     foreach ($edge in $script:transferEvents) {
-        if ($edge.kind -ne 'shellDone' -or $edge.direction -ne 'fromUsb' -or $edge.published -or
+        if ($edge.kind -ne 'shellDone' -or $edge.published -or
             $edge.ticks -le $gap -or $edge.ticks -gt $cutoff-$window) {continue}
-        if (ConvertTo-TransferDestination $edge.path) {continue}
         $edge.kind='shellReported'
         $same=@($byDestination[$edge.path] | Where-Object {$_.published -and
+            ($_.direction -eq 'toUsb') -eq ($edge.direction -eq 'toUsb') -and
+            ($_.kind -notin 'kernel','kernelDone' -or $_.localPath -eq $edge.localPath) -and
             [Math]::Abs([long]$_.ticks-[long]$edge.ticks) -le 2*[timespan]::TicksPerSecond})
         if ($same.Count) {continue}
         $when=[datetime]::new([long]$edge.ticks,[datetimekind]::Utc)
         New-Entry 'shellCommand' $when @{
             direction=$edge.direction;source='shellFileOperation';evidence='shellOutcomeUnknown';shellEventId=18905
-            operation=$edge.operation;sourcePath=$edge.usbPath;path=$edge.usbPath;localPath=$edge.localPath;destination=$edge.path
+            operation=$edge.operation;sourcePath=if ($edge.direction -eq 'toUsb') {$edge.localPath} else {$edge.usbPath};
+            path=$edge.usbPath;localPath=$edge.localPath;destination=$edge.path
             processId=$edge.pidValue;session=$edge.identity.session;deviceId=$edge.identity.deviceId;serial=$edge.identity.serial;model=$edge.identity.model
         }
     }

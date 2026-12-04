@@ -10,7 +10,7 @@ $sandboxRoot = Join-Path $env:ProgramData 'LocalUsbAudit'
 foreach ($part in 'State','Data\Active','Data\Archive') {
     [void][IO.Directory]::CreateDirectory((Join-Path $sandboxRoot $part))
 }
-foreach ($file in 'State\journal.lock','Data\Active\events.jsonl') {
+foreach ($file in 'State\journal.lock','Data\Active\events.jsonl','Data\collector.health') {
     $p = Join-Path $sandboxRoot $file
     if (![IO.File]::Exists($p)) {[IO.File]::WriteAllText($p,'')}
 }
@@ -23,28 +23,24 @@ function Get-UsbSnapshot {
     $f=$script:frames[$script:frame]
     if ($f.inventory -eq 'error') {throw 'simulated WMI failure'}
     $devices=@{}
-    if ($f.inventory -in 'present','unmounted') {
+    if ($f.inventory -in 'present','unmounted','volume-error','other-volume') {
         $device=[pscustomobject]@{deviceId='USBSTOR\QA\ONE';serial='QA-001';model='Fixture USB'
             volumes=@([pscustomobject]@{letter='E:';paths=@('E:\','\Device\HarddiskVolume88')})}
-        if ($f.inventory -eq 'unmounted') { $device.volumes=@() }
+        if ($f.inventory -in 'unmounted','volume-error') { $device.volumes=@() }
+        if ($f.inventory -eq 'volume-error') { $device | Add-Member NoteProperty volumesUnavailable $true }
+        if ($f.inventory -eq 'other-volume') {
+            $device.volumes=@([pscustomobject]@{letter='E:';paths=@('E:\','\Device\HarddiskVolume99')})
+        }
+        if ($f.letter) {
+            $device.volumes[0].letter=$f.letter
+            $device.volumes[0].paths[0]=$f.letter+'\'
+        }
         $devices[$device.deviceId]=$device
     }
     return $devices
 }
 function Register-WmiEvent {param($Query,$SourceIdentifier)}
 function Update-KernelTransferObserver {param([datetime]$Now)}
-function New-VolumeChangeWatcher([string]$NtRoot) {
-    # Fixtures never open real drive roots. Deliver notices on their specified frame.
-    $watch=[pscustomobject]@{Error=$null}
-    $watch | Add-Member ScriptMethod Dispose {}
-    $watch | Add-Member ScriptMethod Drain {
-        foreach ($item in @($script:frames[$script:frame].changes | Where-Object { $_ })) {
-            [pscustomobject]@{Path=$item.path;OldPath=$item.old;Change=$item.change
-                Ticks=$script:baseTime.AddSeconds($item.at).Ticks}
-        }
-    }
-    return $watch
-}
 function Read-UsbArchiveInterfaceEvents {}
 function Unregister-Event {param($SourceIdentifier)}
 function Remove-Event {param($EventIdentifier)}
@@ -52,13 +48,15 @@ function Get-Event {
     param($SourceIdentifier,$ErrorAction)
     foreach($v in @($script:frames[$script:frame].events | Where-Object {$_})){
         $when=$script:baseTime.AddSeconds($v.at)
+        $letter=if ($v.letter) { $v.letter } else { 'E:' }
         [pscustomobject]@{EventIdentifier=1;TimeGenerated=$when;SourceEventArgs=[pscustomobject]@{
-            NewEvent=[pscustomobject]@{TIME_CREATED=$when.ToFileTimeUtc();EventType=$v.kind;DriveName='E:'}}}
+            NewEvent=[pscustomobject]@{TIME_CREATED=$when.ToFileTimeUtc();EventType=$v.kind;DriveName=$letter}}}
     }
 }
 function Import-SecurityEvents {
     param([datetime]$Through)
     $f=$script:frames[$script:frame]
+    if ($f.securityError) { throw 'simulated Security log failure' }
     if ($null -ne $f.probe) {
         $when=$script:baseTime.AddSeconds($f.probe)
         if ($when -gt $Through) { $value='deferred' }

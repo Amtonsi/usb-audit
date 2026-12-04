@@ -106,15 +106,114 @@ function Save-Message([string]$Path,$Message,[switch]$Atomic) {
     } finally { $handle.Dispose() }
     if ($Atomic) { [IO.File]::Replace($output,$Path,[Management.Automation.Language.NullString]::Value,$false) }
 }
-function Complete-Pending([IO.FileInfo]$Pending) {
-    $leaf = $Pending.Name.Substring(0,$Pending.Name.Length - '.pending'.Length)
-    if ($leaf -cnotmatch $archivePattern) { throw 'Некорректное имя промежуточного архива.' }
-    $dest = Join-Path $archives $leaf
-    Assert-RegularPath $Pending.FullName
-    Assert-RegularPath $dest
-    Set-GuardedFile $Pending.FullName (Get-FileRules $config)
-    Set-ArchiveAuditRule -Path $Pending.FullName
-    [IO.File]::Move($Pending.FullName,$dest)
+function Copy-ArchiveRemainder([string]$Target,[string]$Next) {
+    $sharing=[IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete
+    $source=[IO.BinaryReader]::new([IO.File]::Open($active,'Open','Read',$sharing))
+    try {
+        $archive=[IO.BinaryReader]::new([IO.File]::Open($Target,'Open','Read',$sharing))
+        try {
+            # Сохраняем только новые строки, если активный файл начинается с опубликованной копии.
+            $left=$archive.BaseStream.Length
+            while ($left -gt 0) {
+                $count=[int][Math]::Min(131072,$left)
+                $prefix=$archive.ReadBytes($count)
+                $current=$source.ReadBytes($count)
+                if ($prefix.Length -ne $count -or
+                    [Convert]::ToBase64String($prefix) -cne [Convert]::ToBase64String($current)) {
+                    throw 'Начало активного журнала отличается от архива. Журнал сохранён.'
+                }
+                $left-=$count
+            }
+            $writer=[IO.File]::Open($Next,'Open','Write','None')
+            try {
+                $writer.SetLength(0)
+                $source.BaseStream.CopyTo($writer)
+                $writer.Flush($true)
+            } finally { $writer.Dispose() }
+        } finally { $archive.Dispose() }
+    } finally { $source.Dispose() }
+}
+
+function Complete-ArchiveCutover([string]$Next,[string]$Archive) {
+    if ($Archive) { Copy-ArchiveRemainder $Archive $Next }
+    [IO.File]::Replace($Next,$active,[Management.Automation.Language.NullString]::Value,$false)
+}
+
+function Complete-ArchiveBeforeDeletion([string]$Target) {
+    $guard=Enter-FileLock $lockFile
+    try {
+        $next=Join-Path $stage 'next.journal'
+        $rotation=Join-Path $stage 'rotation.json'
+        foreach ($path in $active,$Target,$next,$rotation) { Assert-RegularPath $path }
+        if (![IO.File]::Exists($next)) { return }
+        $previous=if ([IO.File]::Exists($rotation)) { Read-Tolerant $rotation }
+        $priorName=[string]$previous.archive
+        if (!$previous -or $priorName -cnotmatch $archivePattern -or
+            !$priorName.EndsWith("-$($previous.id).jsonl",[StringComparison]::Ordinal)) {
+            throw 'Нельзя подтвердить закрытие активного журнала. Архив сохранён.'
+        }
+        if ($priorName -ceq [IO.Path]::GetFileName($Target)) {
+            # Записи удаляемого архива могут ещё находиться в начале активного журнала.
+            Complete-ArchiveCutover $next $Target
+        }
+    } finally { $guard.Dispose() }
+}
+
+function Publish-UsbArchive([string]$Target,$Config) {
+    # Держим замок журнала от начала копирования до замены активного файла.
+    # Отчёт открывает активный журнал первым. К появлению нового файла прежние записи уже доступны в архиве.
+    $guard=Enter-FileLock $lockFile
+    try {
+        $leaf=[IO.Path]::GetFileName($Target)
+        if ($leaf -cnotmatch '-([0-9a-f]{32})\.jsonl\z') { throw 'Некорректное имя архива.' }
+        $id=$Matches[1]
+        $copy=Join-Path $stage 'archive-copy.tmp'
+        $next=Join-Path $stage 'next.journal'
+        $rotation=Join-Path $stage 'rotation.json'
+        foreach ($path in $active,$Target,$next,$rotation) { Assert-RegularPath $path }
+        if (![IO.File]::Exists($active)) { throw 'Активный журнал отсутствует.' }
+
+        $previous=if ([IO.File]::Exists($rotation)) { Read-Tolerant $rotation }
+        $same=$previous -and $previous.id -ceq $id -and $previous.archive -ceq $leaf
+        if ($previous -and !$same -and [IO.File]::Exists($next)) {
+            # Повтор из интерфейса получает новый номер. Сначала завершаем уже опубликованный архив.
+            $priorName=[string]$previous.archive
+            if ($priorName -cnotmatch $archivePattern -or !$priorName.EndsWith("-$($previous.id).jsonl",[StringComparison]::Ordinal)) {
+                throw 'Повреждена отметка о незавершённом закрытии журнала.'
+            }
+            $priorTarget=Join-Path $archives $priorName
+            Assert-RegularPath $priorTarget
+            if ([IO.File]::Exists($priorTarget)) {
+                Complete-ArchiveCutover $next $priorTarget
+            }
+        }
+        if ([IO.File]::Exists($Target)) {
+            if (!$same) { throw 'Архив существует, но завершение прежней операции не подтверждено.' }
+            # File.Replace поглощает подготовленный файл. Его отсутствие означает завершённую замену.
+            if (![IO.File]::Exists($next)) { return }
+            Complete-ArchiveCutover $next $Target
+            return
+        } else {
+            Set-GuardedFile $rotation $baseFile
+            Assert-RegularPath ($rotation+'.tmp')
+            Save-Message $rotation @{id=$id;archive=$leaf} -Atomic
+
+            Set-GuardedFile $next (Get-FileRules $Config -WritableLog)
+            $writer=[IO.File]::Open($next,'Truncate','Write','None')
+            try { $writer.Flush($true) } finally { $writer.Dispose() }
+
+            Set-GuardedFile $copy (Get-FileRules $Config)
+            try {
+                [IO.File]::Copy($active,$copy,$true)
+                $stream=[IO.File]::Open($copy,'Open','Write','None')
+                try { $stream.Flush($true) } finally { $stream.Dispose() }
+                Set-GuardedFile $copy (Get-FileRules $Config)
+                Set-ArchiveAuditRule -Path $copy
+                [IO.File]::Move($copy,$Target)
+            } finally { if ([IO.File]::Exists($copy)) { [IO.File]::Delete($copy) } }
+        }
+        Complete-ArchiveCutover $next
+    } finally { $guard.Dispose() }
 }
 function Get-CustodianAccount($Settings) {
     # Разрешаем имя заново по SID: переименование пользователя не передаёт полномочия тёзке.
@@ -145,7 +244,10 @@ function Invoke-Worker {
         # После захвата заново читаем назначение и выбираем его очередь.
         $config = Get-Content -LiteralPath $meta -Raw -Encoding UTF8 | ConvertFrom-Json
         Set-RequestPaths $config
-        foreach ($pending in @(Get-ChildItem -LiteralPath $stage -File -Filter '*.pending')) { Complete-Pending $pending }
+        Restore-UsbPendingArchives $config
+        $staleCopy=Join-Path $stage 'archive-copy.tmp'
+        Assert-RegularPath $staleCopy
+        if ([IO.File]::Exists($staleCopy)) { [IO.File]::Delete($staleCopy) }
         $job = Read-Tolerant $requestFile
         if (!$job) { return }
         $id = [string]$job.id
@@ -170,19 +272,7 @@ function Invoke-Worker {
                 'Rotate' {
                     if (!$name.EndsWith("-$id.jsonl",[StringComparison]::Ordinal)) { throw 'Имя архива не соответствует запросу.' }
                     Write-Ops 100 "Запрошено закрытие журнала. Сотрудник: $actor. Запрос: $id. Архив: $name"
-                    if (![IO.File]::Exists($target)) {
-                        $guard = Enter-FileLock $lockFile
-                        try {
-                            Assert-RegularPath $active
-                            $next = Join-Path $stage 'next.journal'
-                            Set-GuardedFile $next (Get-FileRules $config -WritableLog)
-                            if ((Get-Item -LiteralPath $next).Length -ne 0) { throw 'Новый активный журнал должен быть пустым.' }
-                            $pending = Join-Path $stage ($name + '.pending')
-                            # Одна операция NTFS заменяет активный файл и сохраняет прежний для архива.
-                            [IO.File]::Replace($next,$active,$pending,$false)
-                            Complete-Pending (Get-Item -LiteralPath $pending)
-                        } finally { $guard.Dispose() }
-                    }
+                    Publish-UsbArchive $target $config
                     $message = "Архив создан: $name"
                     Write-Ops 101 "$message. Сотрудник: $actor. Запрос: $id."
                 }
@@ -190,6 +280,7 @@ function Invoke-Worker {
                     $intent = Read-Tolerant $intentFile
                     if ([IO.File]::Exists($target)) {
                         Write-Ops 110 "Запрошено удаление архива: $name. Сотрудник: $actor. Запрос: $id."
+                        Complete-ArchiveBeforeDeletion $target
                         Save-Message $intentFile @{id=$id;archive=$name;action='Delete'} -Atomic
                         [IO.File]::Delete($target)
                     } elseif (!$intent -or $intent.id -cne $id -or $intent.archive -cne $name -or $intent.action -cne 'Delete') {

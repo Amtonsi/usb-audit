@@ -6,8 +6,10 @@ $tokens=$null; $errors=$null
 $ast=[Management.Automation.Language.Parser]::ParseFile($source,[ref]$tokens,[ref]$errors)
 if ($errors.Count) { throw $errors[0].Message }
 # Сверяем состав установщика с разрешённым набором удаления после обновления ПО.
-$allow=$ast.Find({param($n) $n -is [Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$allowedFiles'},$true)
-. ([scriptblock]::Create($allow.Extent.Text))
+foreach ($variable in '$setupFiles','$allowedFiles') {
+    $allow=$ast.Find({param($n) $n -is [Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq $variable},$true)
+    . ([scriptblock]::Create($allow.Extent.Text))
+}
 $installer=[IO.File]::ReadAllText((Join-Path $PSScriptRoot '..\src\Install.ps1'))
 $files=[regex]::Match($installer,"(?m)^\x24sourceFiles = (.+)$").Groups[1].Value
 if (!$files) { throw 'Не найден набор устанавливаемых файлов' }
@@ -19,6 +21,9 @@ function Import-RemovalFunction([string]$Name) {
     [scriptblock]::Create($fn.Extent.Text)
 }
 . (Import-RemovalFunction 'Assert-AppTask')
+. (Import-RemovalFunction 'Test-AppSetupTemporaryFile')
+. (Import-RemovalFunction 'Restore-InterruptedArchives')
+. (Import-RemovalFunction 'Publish-SavedCollectorBatch')
 . (Import-RemovalFunction 'Assert-PlainPath')
 . (Import-RemovalFunction 'Assert-AdminOwned')
 . (Import-RemovalFunction 'Get-UsbTraceState')
@@ -107,18 +112,62 @@ try {
     New-FixtureTask $collector ($prefix+'"'+(Join-Path $app 'Collector.ps1')+'"') 'Running'
     New-FixtureTask $maintenance ($prefix+'"'+(Join-Path $app 'Maintenance.ps1')+'" -Action Worker') 'Ready'
     $script:trace='Owned';$script:failStop=$false
+    $copyTemp=Join-Path $app 'Collector.ps1.setup.tmp'
+    $destinationTemp=Join-Path $app ('destinations-'+[guid]::NewGuid().ToString('N')+'.tmp')
+    $foreignTemp=Join-Path $app 'Foreign.ps1.setup.tmp'
+    foreach ($file in $copyTemp,$destinationTemp,$foreignTemp) { [IO.File]::WriteAllText($file,'test') }
+    $rejected=$false
+    try { & $main | Out-Null } catch { $rejected=$_.Exception.Message.Contains('Foreign.ps1.setup.tmp') }
+    Check ($rejected -and [IO.File]::Exists($foreignTemp) -and $fixtureTasks.Count -eq 2) 'остановка при неизвестном временном файле'
+    [IO.File]::Delete($foreignTemp)
+    $stage=Join-Path $store 'Maintenance'
+    $archiveDir=Join-Path $store 'Data\Archive'
+    foreach ($directory in $stage,$archiveDir) { [void][IO.Directory]::CreateDirectory($directory) }
+    $leaf='usb-20261204T000000Z-0123456789abcdef0123456789abcdef.jsonl'
+    $pending=Join-Path $stage ($leaf+'.pending')
+    $published=Join-Path $archiveDir $leaf
+    [IO.File]::WriteAllText($pending,'history after interrupted rotation')
+    $stateDir=Join-Path $store 'State'
+    $activeDir=Join-Path $store 'Data\Active'
+    foreach ($directory in $stateDir,$activeDir) { [void][IO.Directory]::CreateDirectory($directory) }
+    $journal=Join-Path $activeDir 'events.jsonl'
+    $collectorHealth=Join-Path $store 'Data\collector.health'
+    [IO.File]::WriteAllBytes($collectorHealth,[byte[]]@())
+    $checkpoint=Join-Path $stateDir 'collector.json'
+    $journalLock=Join-Path $stateDir 'journal.lock'
+    $instanceLock=Join-Path $stateDir 'collector.instance'
+    [IO.File]::WriteAllText($journal,'{"uid":"old","type":"status"}')
+    [IO.File]::WriteAllBytes($journalLock,[byte[]]@())
+    [IO.File]::WriteAllText($checkpoint,'{"version":1,"cursor":42,"pending":[{"uid":"recovered","type":"status","message":"last batch"}]}')
+    $script:fixturePending=$pending
+    function Set-RecoveredArchiveAcl([string]$Path,$Settings) {
+        Check ($Path -ceq $script:fixturePending) 'для восстановления проверяется ACL именно промежуточного файла'
+    }
     & $main -WhatIf | Out-Null
-    Check ($fixtureTasks.Count -eq 2 -and $trace -eq 'Owned' -and !$removedAcl -and [IO.File]::Exists($marker)) 'WhatIf не меняет установку'
+    Check ($fixtureTasks.Count -eq 2 -and $trace -eq 'Owned' -and !$removedAcl -and [IO.File]::Exists($marker) -and
+        [IO.File]::Exists($copyTemp) -and [IO.File]::Exists($destinationTemp) -and [IO.File]::Exists($pending)) 'WhatIf сохраняет также временные файлы'
+    $busy=[IO.File]::Open($journalLock,'Open','ReadWrite','None')
+    $rejected=$false
+    try { & $main | Out-Null } catch { $rejected=$true } finally { $busy.Dispose() }
+    Check ($rejected -and $fixtureTasks[$collector].Live -and [IO.File]::Exists($marker) -and
+        [IO.File]::ReadAllText($checkpoint).Contains('"uid":"recovered"') -and
+        ![IO.File]::ReadAllText($journal).Contains('"uid":"recovered"')) 'ошибка записи отменяет удаление и сохраняет последнюю порцию'
     $script:failStop=$true
     $rejected=$false;try {& $main | Out-Null} catch {$rejected=$_.Exception.Message -eq 'Test: ETW busy'}
     Check ($rejected -and $fixtureTasks.Count -eq 2 -and $fixtureTasks[$collector].Live -and $fixtureTasks[$maintenance].State -eq 'Ready' -and
         !$removedAcl -and [IO.File]::Exists($marker)) 'восстановление исходного состояния заданий после ошибки'
+    Check (![IO.File]::Exists($pending) -and [IO.File]::ReadAllText($published) -ceq 'history after interrupted rotation') 'архив из старой очереди восстановлен перед сохранением отчёта'
+    $recoveredState=Get-Content -LiteralPath $checkpoint -Raw | ConvertFrom-Json
+    Check (($recoveredState.cursor -eq 42) -and !$recoveredState.pending.Count -and
+        [IO.File]::ReadAllText($journal).Contains('"uid":"recovered"')) 'последняя порция сохранена перед итоговым отчётом'
     # Изображаем частично удалённый пакет без KernelFileTrace.cs.
     $script:failStop=$false
     & $main | Out-Null
-    Check (!$fixtureTasks.Count -and $trace -eq 'Absent' -and $stops -eq 1 -and $removedAcl -eq 1 -and ![IO.Directory]::Exists($app)) 'полное удаление'
+    Check (!$fixtureTasks.Count -and $trace -eq 'Absent' -and $stops -eq 1 -and $removedAcl -eq 1 -and
+        ![IO.Directory]::Exists($app) -and ![IO.File]::Exists($collectorHealth)) 'полное удаление'
     & $main | Out-Null
-    Check ($stops -eq 1 -and $removedAcl -eq 1) 'повторное удаление'
+    Check (($stops -eq 1 -and $removedAcl -eq 1) -and
+        ([regex]::Matches([IO.File]::ReadAllText($journal),'"uid":"recovered"').Count -eq 1)) 'повторное удаление без дубликата'
     $script:trace='Owned'
     $preview=@(& $main -WhatIf)
     Check ($trace -eq 'Owned' -and !($preview -match 'компоненты USB-Audit отсутствуют')) 'WhatIf при оставшемся сеансе'
@@ -181,7 +230,8 @@ try {
     Check ((Get-FileHash -LiteralPath $sentinel).Hash -eq $digest) 'сохранность журнала'
     Write-Output 'Проверены предварительный просмотр, ACL, откат заданий, обе формы сеанса ETW, повторное удаление и сохранность истории.'
 } finally {
-    foreach($f in 'Collector.ps1','installation.json','setup.lock','late.txt'){ $p=Join-Path $app $f; if([IO.File]::Exists($p)){[IO.File]::Delete($p)} }
+    foreach($f in 'Collector.ps1','installation.json','setup.lock','late.txt','Collector.ps1.setup.tmp','Foreign.ps1.setup.tmp'){ $p=Join-Path $app $f; if([IO.File]::Exists($p)){[IO.File]::Delete($p)} }
     $p=Join-Path $store 'retained.txt';if([IO.File]::Exists($p)){[IO.File]::Delete($p)}
-    foreach($dir in $app,$store,$root){if([IO.Directory]::Exists($dir)){[IO.Directory]::Delete($dir,$false)}}
+    foreach ($file in $destinationTemp,$pending,$published,$journal,$checkpoint,$journalLock,$instanceLock,$collectorHealth,($checkpoint+'.uninstall.tmp')) { if ([IO.File]::Exists($file)) { [IO.File]::Delete($file) } }
+    foreach($dir in $app,$stage,$archiveDir,$activeDir,$stateDir,(Join-Path $store 'Data'),$store,$root){if($dir -and [IO.Directory]::Exists($dir)){[IO.Directory]::Delete($dir,$false)}}
 }

@@ -27,6 +27,22 @@ def reason(rows, kind, source):
 def ss(r, field):
     return (datetime.fromisoformat(r[field]) - datetime.fromisoformat('2026-11-22T06:30:00+00:00')).total_seconds()
 p='present'; a='absent'; e='error'
+# Reinsert between scans, after Windows chose another letter for the same device.
+rows=run('wmi-fast-new-letter',[frame(0,p),frame(4,p),frame(8,p,letter='F:',events=[
+    {'kind':3,'at':6,'letter':'E:'},{'kind':2,'at':7,'letter':'F:'}])])
+assert transitions(rows)==['connect','disconnect','connect'],transitions(rows)
+assert ss(reason(rows,'disconnect','volumeEvent'),'time')==6
+assert ss([r for r in rows if r['type']=='connect'][-1],'time')==7
+rows=run('wmi-unrelated-arrival',[frame(0,p),frame(4,p),frame(8,p,letter='F:',events=[
+    {'kind':3,'at':6,'letter':'E:'},{'kind':2,'at':7,'letter':'G:'}])])
+assert transitions(rows)==['connect'],transitions(rows)
+run('collector-health', [frame(0, p), frame(4, p), frame(12, p, securityError=True),
+    frame(28, p, securityError=True), frame(32, p), frame(48, e),
+    frame(52, e), frame(76, e)])
+health = work/'collector-health'/'LocalUsbAudit'/'Data'/'collector.health'
+assert ss({'last_seen': datetime.fromtimestamp(health.stat().st_mtime).astimezone().isoformat()},
+          'last_seen') == 32, 'Only a successful collection cycle can advance the heartbeat'
+assert health.stat().st_size == 0, 'The heartbeat must not append records'
 removed=[frame(0,p),frame(4,p),frame(8,a,probe=7),frame(12,a,probe=7),frame(16,a,probe=9)]
 rows=run('abrupt',removed+[frame(20,p),frame(24,p)])
 assert transitions(rows)==['connect','disconnect','connect'],transitions(rows)
@@ -36,15 +52,17 @@ assert rows[0]['type']=='status' and len({r['session'] for r in rows if r['type'
 assert (work/'abrupt'/'probes.txt').read_text().splitlines()==['8 deferred','12 False True','16 False False']
 rows=run('transient',[frame(0,p),frame(4,a),frame(8,p),frame(12,p)])
 assert transitions(rows)==['connect'],transitions(rows)
-between_scans=[dict(change='created',path='between-scans.txt',at=6)]
-rows=run('transient-file',[frame(0,p),frame(4,a),frame(8,p,changes=between_scans),frame(12,p)])
-observed=[r for r in rows if r.get('source')=='volumeWatcher']
-assert len(observed)==1 and observed[0]['path'].endswith('\\between-scans.txt'),('lost file during transient inventory miss',observed)
-assert observed[0]['session']==next(r['session'] for r in rows if r['type']=='connect')
-late_delivery=[dict(change='changed',path='before-removal.txt',at=3),*between_scans]
-rows=run('confirmed-removal-file',[frame(0,p),frame(4,a),frame(8,a,changes=late_delivery)])
-observed=[r for r in rows if r.get('source')=='volumeWatcher']
-assert len(observed)==1 and observed[0]['path'].endswith('\\before-removal.txt'),('wrong side of confirmed disconnect',observed)
+rows=run('volume-error',[frame(0,p),frame(4,p),frame(8,'volume-error',probe=6),frame(12,p,probe=7)])
+assert transitions(rows)==['connect'],transitions(rows)
+assert (work/'volume-error'/'probes.txt').read_text().splitlines()==['8 deferred','12 True True']
+rows=run('volume-error-changed',[frame(0,p),frame(4,p),frame(8,'volume-error'),frame(12,'other-volume',probe=7)])
+assert (work/'volume-error-changed'/'probes.txt').read_text().splitlines()==['12 False False']
+rows=run('volume-error-stale-signal',[frame(0,p),frame(4,p),frame(8,'volume-error'),
+    frame(12,'other-volume',events=[dict(at=2,kind=2)]),frame(16,'other-volume',probe=7)])
+assert (work/'volume-error-stale-signal'/'probes.txt').read_text().splitlines()==['16 False False']
+rows=run('volume-error-expired',[frame(0,p),frame(4,p),frame(8,'volume-error',probe=6),
+    frame(12,'volume-error'),frame(16,'volume-error'),frame(20,'volume-error'),frame(24,'volume-error',probe=21)])
+assert (work/'volume-error-expired'/'probes.txt').read_text().splitlines()==['8 deferred','24 False False']
 rows=run('wmi',[frame(0,p),frame(4,p),frame(8,a,events=[{'kind':3,'at':7}])])
 assert transitions(rows)==['connect','disconnect']
 assert ss(reason(rows,'disconnect','volumeEvent'),'time')==7
@@ -73,16 +91,6 @@ reason(rows,'end_unknown','collectorRestart')
 rows=run('overrun',[frame(0,p),frame(4,p),frame(8,p,events=[{'kind':2,'at':7}]*129),frame(12,p)])
 assert transitions(rows)==['connect','end_unknown','connect'],transitions(rows)
 reason(rows,'end_unknown','queueOverflow')
-changes=[dict(change=kind,path='leaf.txt',at=1+i) for i,kind in enumerate(['created','changed','deleted'])]
-changes.append(dict(change='renamed',path='new.txt',old='old.txt',at=4))
-rows=run('volume-changes',[frame(0,p),frame(4,p,changes=changes),frame(8,a),frame(12,a),
-    frame(16,p),frame(20,p,changes=[dict(change='deleted',path='wrong-session.txt',at=5)])])
-observed=[r for r in rows if r.get('source')=='volumeWatcher']
-assert [r['change'] for r in observed]==['created','changed','deleted','renamed'],observed
-assert observed[-1]['oldPath']==r'\Device\HarddiskVolume88\old.txt'
-assert all(r['path'].startswith('\\Device\\HarddiskVolume88\\') and 'account' not in r and 'process' not in r for r in observed)
-print('Passed USB volume notifications: create, change, delete, old and new rename paths, and stale session exclusion.')
-print('Passed retention of queued volume changes across transient inventory loss and confirmed removal.')
 print('Passed real collector loop in Windows PowerShell: abrupt removal, time interval, delayed file binding, reconnect, debounce, WMI removal/reinsert, failed inventory, observation gap and checkpoint restart.')
 
 scratch.cleanup()

@@ -6,6 +6,11 @@ function Get-UsbDestinationPath([string]$Path) {
     if ($Path -notmatch '^[a-zA-Z]:\\' -or $Path.Substring(2).Contains(':')) { throw "Требуется локальный путь к папке NTFS: $Path" }
     $full = [IO.Path]::GetFullPath($Path).TrimEnd('\')
     $root = [IO.Path]::GetPathRoot($full + '\')
+    $letter=$root.Substring(0,1)
+    $disks=@(Get-Partition -DriveLetter $letter -ErrorAction Stop | Get-Disk -ErrorAction Stop)
+    if (!$disks.Count -or @($disks | Where-Object { $_.BusType -eq 'USB' }).Count) {
+        throw "Для папки назначения требуется локальный диск компьютера: $full"
+    }
     $drive = [IO.DriveInfo]::new($root)
     if ($full.Length -le 3 -or $drive.DriveType -ne 'Fixed' -or $drive.DriveFormat -ne 'NTFS') { throw "Выберите папку на локальном томе NTFS: $full" }
     foreach ($folder in 'Windows','ProgramFiles','ProgramFilesX86','CommonApplicationData') {
@@ -50,17 +55,7 @@ function Set-UsbDestinationAudit([string]$AppDirectory,[string[]]$Paths) {
     foreach ($candidate in (@($config.folders | ForEach-Object { $_.path }) + @($Paths))) {
         if ($candidate) { [void]$requested.Add((Get-UsbDestinationPath $candidate)) }
     }
-    $checkedDrives = @{}
     foreach ($path in $requested) {
-        $letter = $path.Substring(0,1)
-        if (!$checkedDrives.ContainsKey($letter)) {
-            # Внешний USB SSD иногда сообщает тип Fixed. Проверяем также шину физического диска.
-            $disks = @(Get-Partition -DriveLetter $letter -ErrorAction Stop | Get-Disk -ErrorAction Stop)
-            if (!$disks.Count -or @($disks | Where-Object { $_.BusType -eq 'USB' }).Count) {
-                throw "Для папки назначения требуется локальный диск компьютера: $path"
-            }
-            $checkedDrives[$letter] = $true
-        }
         foreach ($ancestor in $requested) {
             if ($path.StartsWith($ancestor+'\',[StringComparison]::OrdinalIgnoreCase)) { throw "Папка $path уже входит в $ancestor. Укажите только родительскую папку." }
         }

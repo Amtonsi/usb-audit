@@ -9,7 +9,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from zipfile import ZipFile
 
-from make_manual import AUTHOR, BASE, FILES, OUTPUTS, RELEASE
+from make_manual import AUTHOR, BASE, FILES, OUTPUTS, RELEASE, release_history
 
 
 class Manual(HTMLParser):
@@ -55,7 +55,8 @@ def verify(manual, exe):
     assert f'<meta name="author" content="{AUTHOR}">' in page and f'USB-Audit {RELEASE}' in page
     assert {"algorithm", "start", "outgoing", "test", "test-install", "test-paths", "test-report",
             "test-archive", "test-suite", "archive-events", "uninstall", "license"} <= doc.ids
-    assert "test" in doc.anchors
+    assert {"test", "release-history"} <= doc.anchors
+    assert release_history() in page
     assert page.index('id="algorithm"') < page.index('id="start"')
     assert {"title-setup", "title-collect", "title-transfer", "title-actions"} <= doc.ids
     assert page.count('<svg class="audit-flow"') == 4
@@ -75,7 +76,7 @@ def verify(manual, exe):
             assert "".join(lines) == raw.decode("utf-8-sig"), ("full displayed listing", name)
             assert hashlib.sha256(raw).hexdigest() in page, ("source digest", name)
             assert re.search(r"(?m)^\s*(?://|#|<!--|/\*)[^\n]*[А-Яа-яЁё]", raw.decode("utf-8-sig")), ("missing Russian comment", name)
-    print(f"Manual verified: {len(FILES)} full listings, original bytes and ZIP, EXE SHA-256, four diagrams, release, author and MIT license.")
+    print(f"Manual verified: {len(FILES)} full listings, original bytes and ZIP, EXE SHA-256, four diagrams, release history, author and MIT license.")
 
 
 if __name__ == "__main__":

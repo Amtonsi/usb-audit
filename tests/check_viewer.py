@@ -17,6 +17,20 @@ try{
     if(document.title==='Архив'){
         check(rows('devices')===0 && rows('archives')===1,'Действия с архивами без носителей');
         check(!$('archive-scope-note').hidden && $('outgoing').hidden,'Отдельный архив');
+    }else if(meta.scope==='damaged'){
+        check(rows('sessions')===1,'Запись о подключении потеряна из-за соседней строки');
+        check(rows('files')===2,'Пропущены целые записи вокруг разрыва UTF-8');
+        const paths=$('files').tBodies[0].textContent;
+        check(paths.includes('до-�.txt') && paths.includes('после-😀.txt'),'Целые символы по обе стороны блока сохранены');
+        check($('alarm').textContent.includes('пропущено записей: 1'),'Повреждённая строка указана в диагностике');
+    }else if(meta.scope==='recovered-access'){
+        find('RECOVERED-ACCESS');
+        const history=$('sessions').tBodies[0].rows[0].cells[2];
+        check(history.querySelector('.status')?.textContent==='Открыт','Устаревший отказ остался текущим статусом');
+        check(history.querySelector('details')?.textContent.includes('Доступ к СНИ запрещён'),'Исторический отказ потерян');
+        find('NEWER-DENIAL');
+        check($('sessions').tBodies[0].rows[0].cells[2].querySelector('.status')?.textContent==='Доступ к СНИ запрещён',
+              'Чтение до отказа не опровергает более поздний отказ');
     }else if(meta.scope==='denials'){
         find('DENIED-ID');
         check(rows('devices')===1 && rows('sessions')===1,'Отдельная попытка без тома');
@@ -149,7 +163,9 @@ try{
 
 
 def encoded(data):
-    return base64.b64encode(data.encode("utf-8")).decode("ascii")
+    if isinstance(data, str):
+        data = data.encode("utf-8")
+    return base64.b64encode(data).decode("ascii")
 
 
 def local_browser():
@@ -166,7 +182,8 @@ def local_browser():
 
 def render(browser, folder, events, scope):
     template = (ROOT / "src/viewer.html").read_text("utf-8")
-    records = "\n".join(json.dumps(event, ensure_ascii=False) for event in events)
+    records = (events if isinstance(events, bytes)
+               else "\n".join(json.dumps(event, ensure_ascii=False) for event in events))
     meta = {"time": "2026-11-26T01:00:00Z", "scope": scope, "demo": True, "problems": []}
     blocks = (f'<script type="application/octet-stream" class="log-source" data-name="{encoded("тест")}">{encoded(records)}</script>'
               f'<script type="application/octet-stream" id="report-meta">{encoded(json.dumps(meta))}</script>')
@@ -297,6 +314,28 @@ def main():
         render(browser, folder, [legacy, read, current, transfer, other, dict(transfer), observed, dict(observed), possible,
                                  archive, dict(archive), *archive_more, *file_changes, inbound, dict(inbound), recreated, probable,
                                  kernel, kernel_only, usb_write, overwrite_notice, overwrite], "all")
+        def row(data):
+            return json.dumps(data, ensure_ascii=False).encode("utf-8") + b"\n"
+
+        before = row(dict(current, type="file", path=r"E:\до-�.txt", accessMask="0x2"))
+        torn = b'{"type":"status","message":"\xd0\n'
+        after = row(dict(current, type="file", path=r"E:\после-😀.txt", accessMask="0x2"))
+        boundary = after.index("😀".encode("utf-8"))
+        prefix = row(current) + before + torn
+        padding = b" " * (196608 - 2 - boundary - len(prefix))
+        render(browser, folder, prefix + padding + after, "damaged")
+
+        recovered = dict(current, deviceId="RECOVERED-ACCESS", session="recovered-access")
+        failed = dict(denied, deviceId=recovered["deviceId"], session=recovered["session"], standalone=False)
+        successful = dict(recovered, type="file", path=r"E:\read.txt", accessMask="0x1", time="2026-11-24T08:02:00Z")
+        newer = dict(current, deviceId="NEWER-DENIAL", session="newer-denial")
+        render(browser, folder, [recovered, failed, successful, newer,
+                                 dict(successful, deviceId=newer["deviceId"], session=newer["session"]),
+                                 dict(failed, deviceId=newer["deviceId"], session=newer["session"],
+                                      time="2026-11-24T08:03:00Z", evidenceKey="test/newer"),
+                                 dict(newer, type="file", time="2026-11-24T08:04:00Z",
+                                      source="volumeWatcher", change="created", path=r"E:\notice.txt")],
+               "recovered-access")
     print("Пройдены проверки отчёта для двух версий записей, фильтров, пагинации и отдельного архива.")
 
 

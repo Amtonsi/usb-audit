@@ -150,6 +150,13 @@ public sealed class UsbAuditKernelTrace : IDisposable
     private static readonly Guid SessionGuid = new Guid("5ecda003-832f-4ea6-8bac-93747995ed7a");
     private static readonly Guid LossProvider = new Guid("6a399ae0-4bc6-4de9-870b-3657f8947e7e");
     private const uint RealTime = 0x100, NotFound = 4201;
+    private const uint StopOnHybridShutdown = 0x00400000, PersistOnHybridShutdown = 0x00800000;
+
+    private static bool IsOwnedRealtimeSession(Guid guid, uint mode) {
+        // Windows добавляет один из флагов гибридного завершения в зависимости от сеанса запуска.
+        return guid == SessionGuid && (mode == RealTime ||
+            mode == (RealTime | StopOnHybridShutdown) || mode == (RealTime | PersistOnHybridShutdown));
+    }
     private const ulong InvalidHandle = ulong.MaxValue;
     private const int NamesBuffer = 8192;
     private readonly string name;
@@ -280,9 +287,7 @@ public sealed class UsbAuditKernelTrace : IDisposable
             if(err==NotFound)return;
             Check(err,"ControlTraceW(QUERY)");
             var actual=(Properties)Marshal.PtrToStructure(p,typeof(Properties));
-            // Windows может вернуть дополнительный EVENT_TRACE_PERSIST_ON_HYBRID_SHUTDOWN.
-            // Все прочие режимы и посторонние GUID остаются защищены от остановки.
-            if(actual.Guid!=SessionGuid || (actual.LogFileMode & ~0x00800000u)!=RealTime)
+            if(!IsOwnedRealtimeSession(actual.Guid, actual.LogFileMode))
                 throw new InvalidOperationException("ETW session name belongs to another controller: "+name);
             err=ControlTraceW(0,name,p,1);
             if(err!=NotFound)Check(err,"ControlTraceW(STOP orphan)");

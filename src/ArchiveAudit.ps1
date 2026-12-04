@@ -1,5 +1,22 @@
 ﻿# Преобразуем только события изменения в каталоге архивов. Эти функции используют установщик,
 # служба и программа обслуживания; чтение отчёта не создаёт новых строк аудита архива.
+function Restore-UsbPendingArchives($Config) {
+    # Сборки до 1.3.4 могли оставить прежний активный журнал в закрытом каталоге.
+    if (![IO.Directory]::Exists($stage)) { return }
+    Assert-RegularPath $stage
+    foreach ($pending in (Get-ChildItem -LiteralPath $stage -File -Filter '*.pending' -Force)) {
+        if ($pending.Name -cnotmatch '\A(usb-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{32}\.jsonl)\.pending\z') {
+            throw 'Некорректное имя промежуточного архива.'
+        }
+        $target=Join-Path $archives $Matches[1]
+        Assert-RegularPath $pending.FullName
+        Assert-RegularPath $target
+        Set-GuardedFile $pending.FullName (Get-FileRules $Config)
+        Set-ArchiveAuditRule -Path $pending.FullName
+        [IO.File]::Move($pending.FullName,$target)
+    }
+}
+
 function Get-ArchiveAuditRoots([string]$ArchiveDirectory) {
     $full = [IO.Path]::GetFullPath($ArchiveDirectory).TrimEnd('\')
     $roots = @($full)
@@ -118,30 +135,64 @@ function Write-ArchiveOperationRecord([string]$Operation,[string]$Name,[string]$
     } finally { $journalGuard.Dispose() }
 }
 
+function New-ArchiveEventReader([string]$XPath,[bool]$Reverse=$false) {
+    $query=[Diagnostics.Eventing.Reader.EventLogQuery]::new('Application','LogName',$XPath)
+    $query.ReverseDirection=$Reverse
+    return [Diagnostics.Eventing.Reader.EventLogReader]::new($query)
+}
+
 function Read-UsbArchiveInterfaceEvents {
     # Курсор Application независим от Security. При повторной доставке UID сохраняется.
     if (!$state.PSObject.Properties['archiveUiCursor']) {
         $state | Add-Member NoteProperty archiveUiCursor ([long]0)
     }
-    $latestQuery=[Diagnostics.Eventing.Reader.EventLogQuery]::new('Application','LogName','*')
-    $latestQuery.ReverseDirection=$true
-    $tail=[Diagnostics.Eventing.Reader.EventLogReader]::new($latestQuery)
+    if (!$state.PSObject.Properties['archiveUiCursorTime']) {
+        $state | Add-Member NoteProperty archiveUiCursorTime ''
+    }
+    $tail=New-ArchiveEventReader '*' $true
     try {
         $last=$tail.ReadEvent()
         if (!$last) { return $false }
-        try { $end=[long]$last.RecordId } finally { $last.Dispose() }
+        try {
+            $end=[long]$last.RecordId
+            $endTime=$last.TimeCreated.ToUniversalTime().ToString('o')
+        } finally { $last.Dispose() }
     } finally { $tail.Dispose() }
     $cursor=[long]$state.archiveUiCursor
-    if ($cursor -eq $end) { return $false }
-    if ($cursor -gt $end) { $cursor=0; Add-Notice 'archive-ui-reset' 'Нумерация журнала Windows «Приложение» началась заново.' }
+    if ($cursor -gt 0) {
+        $anchorTime=$null
+        if ($cursor -eq $end) { $anchorTime=$endTime }
+        elseif ($cursor -lt $end) {
+            $anchorReader=New-ArchiveEventReader "*[System[EventRecordID=$cursor]]"
+            try {
+                $anchor=$anchorReader.ReadEvent()
+                if ($anchor) {
+                    try { $anchorTime=$anchor.TimeCreated.ToUniversalTime().ToString('o') }
+                    finally { $anchor.Dispose() }
+                }
+            } finally { $anchorReader.Dispose() }
+        }
+        if (!$anchorTime -or ($state.archiveUiCursorTime -and $anchorTime -ne $state.archiveUiCursorTime)) {
+            $cursor=0
+            Add-Notice 'archive-ui-reset' 'Изменился журнал Windows «Приложение». Сбор продолжен с доступных записей.'
+        } elseif ($cursor -eq $end) {
+            if ($state.archiveUiCursorTime) { return $false }
+            $state.archiveUiCursorTime=$endTime
+            return $true
+        }
+    }
     $since=([datetimeoffset]::Parse($state.baselineSince)).UtcDateTime.ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
     $xpath="*[System[Provider[@Name='LocalUsbAuditMaintenance'] and (EventID=4101 or EventID=4102 or EventID=4103) and EventRecordID > $cursor and EventRecordID <= $end and TimeCreated[@SystemTime >= '$since']]]"
-    $reader=[Diagnostics.Eventing.Reader.EventLogReader]::new([Diagnostics.Eventing.Reader.EventLogQuery]::new('Application','LogName',$xpath))
+    $reader=New-ArchiveEventReader $xpath
     $count=0
     try {
         while ($count -lt 64) {
             $record=$reader.ReadEvent()
-            if (!$record) { $state.archiveUiCursor=$end; break }
+            if (!$record) {
+                $state.archiveUiCursor=$end
+                $state.archiveUiCursorTime=$endTime
+                break
+            }
             try {
                 $count++
                 # Classic Event Log может добавить Binary после строки ReportEventW.
@@ -157,6 +208,7 @@ function Read-UsbArchiveInterfaceEvents {
                         eventId=$record.Id;recordId=$record.RecordId;uid=('ui-'+$date.Ticks+'-'+$record.RecordId)}
                 }
                 $state.archiveUiCursor=[long]$record.RecordId
+                $state.archiveUiCursorTime=$record.TimeCreated.ToUniversalTime().ToString('o')
             } finally { $record.Dispose() }
         }
     } finally { $reader.Dispose() }

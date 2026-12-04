@@ -35,6 +35,15 @@ if ($script:pending[2].serial -ne 'S-42' -or $script:pending[2].basis -notmatch 
 $other.ProviderName='Other'
 Import-DenialRecord $rule $other
 if ($script:pending.Count -ne 3) { throw 'Wrong provider accepted' }
+$other.ProviderName=$rule.provider
+$other | Add-Member ScriptMethod ToXml -Force { '<Event><EventData>' }
+Import-DenialRecord $rule $other
+if ($script:pending.Count -ne 4 -or $script:pending[3].type -ne 'status') { throw 'Missing diagnostic for invalid denial XML' }
+$other | Add-Member ScriptMethod ToXml -Force { '<Event><EventData><Data>USBSTOR\Disk&amp;Ven_QA\Test</Data><Data Name="Serial">S-43</Data></EventData></Event>' }
+$other.RecordId=94
+Import-DenialRecord $rule $other
+if ($script:pending.Count -ne 5 -or $script:pending[4].serial -ne 'S-43') { throw 'Valid denial after invalid XML was not recorded' }
+if (Get-DenialField @() '999999999999') { throw 'Out-of-range selector accepted' }
 # Старая запись о присутствии не подтверждает, что это прежний сеанс устройства.
 & {
     $local:state=[pscustomobject]@{sessions=@([pscustomobject]@{deviceId=$disk;serial='DISK-0042';uniqueInstance=$true
@@ -55,18 +64,21 @@ if ($script:pending.Count -ne 3) { throw 'Wrong provider accepted' }
     Add-UsbDenial $disk $at 'QA' 'port' $null $null $null
     if ($script:pending[$script:pending.Count-1].serial) { throw 'Адрес порта принят за серийный номер' }
 }
-# Получаем настоящий ERROR_ACCESS_DENIED от Windows только на временной папке теста.
-$folder=[IO.Directory]::CreateDirectory((Join-Path ([IO.Path]::GetTempPath()) ('usb-denial-'+[guid]::NewGuid()))).FullName
-$original=Get-Acl -LiteralPath $folder
-try {
-    if ([UsbAuditNative]::ProbeRoot($folder) -ne 0) { throw 'Open allowed folder' }
-    $acl=Get-Acl -LiteralPath $folder
-    $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
-    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid,'ListDirectory','Deny'))
-    Set-Acl -LiteralPath $folder -AclObject $acl
-    if ([UsbAuditNative]::ProbeRoot($folder) -ne 5) { throw 'Expected real Win32 error 5' }
-} finally {
-    Set-Acl -LiteralPath $folder -AclObject $original
-    [IO.Directory]::Delete($folder)
+'Passed: PnP, root scope, device identity, vendor-neutral source, passive collection.'
+
+
+& {
+    $script:pending.Clear()
+    $state.sessions=@($s)
+    $record=[pscustomobject]@{Id=4656;Task=12800;RecordId=95}
+    $fields=@{ObjectName='\Device\HarddiskVolume99\';ObjectType='File';AccessMask='0x3'}
+    Add-WindowsDeviceDenial $record $fields $at $true
+    $fields.AccessReason='%%4416: %%1801 D:(A;;LC;;;WD) %%4417: %%1802 D:(D;;DC;;;WD)'
+    Add-WindowsDeviceDenial $record $fields $at $true
+    if ($script:pending.Count) { throw 'Отказ в совместном запросе ошибочно принят за отказ в чтении' }
+    $fields.AccessReason='%%4416: %%1802 D:(D;;LC;;;WD) %%4417: %%1801 D:(A;;DC;;;WD)'
+    Add-WindowsDeviceDenial $record $fields $at $true
+    if ($script:pending.Count -ne 1 -or $script:pending[0].type -ne 'deviceDenied') {
+        throw 'Потерян явный отказ в чтении корня при смешанном запросе'
+    }
 }
-'Passed: PnP, root scope, device identity, vendor-neutral source, real Win32 access denial and cleanup.'

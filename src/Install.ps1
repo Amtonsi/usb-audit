@@ -61,9 +61,12 @@ function Assert-RetainedAcl([string]$Path,[string]$Rules) {
 function Assert-RetainedStore($Group,[string]$TaskSid) {
     # При удалении 1.1.2 installation.json удалялся, но история и её группа оставались.
     # Признаём только исходную структуру с правом дописывания у уникального SID сборщика.
+    $dataEntries=@('Active','Archive')
+    $hasCollectorHealth=[IO.File]::Exists($collectorHealth)
+    if ($hasCollectorHealth) { $dataEntries+='collector.health' }
     foreach ($pair in @(
         @{path=$store;names=@('Data','Maintenance','State')},
-        @{path=$data;names=@('Active','Archive')},
+        @{path=$data;names=$dataEntries},
         @{path=(Split-Path $active);names=@('events.jsonl')}
     )) {
         Assert-RegularPath $pair.path
@@ -81,6 +84,7 @@ function Assert-RetainedStore($Group,[string]$TaskSid) {
     $browse="(A;;0x1200a9;;;$readersId)(A;;0x1200a9;;;$($prior.custodianSid))(A;;0x1200a9;;;$TaskSid)"
     foreach ($dir in $store,$data,(Split-Path $active),$archives) { Assert-RetainedAcl $dir "$baseAcl$browse" }
     Assert-RetainedAcl $active (Get-FileRules $prior -WritableLog)
+    if ($hasCollectorHealth) { Assert-RetainedAcl $collectorHealth (Get-CollectorHealthRules $prior) }
     Assert-RetainedAcl $stage $baseAcl
     Assert-RetainedAcl (Join-Path $store 'State') "$baseAcl(A;;0x1200ab;;;$TaskSid)(A;OIIO;0x1301bf;;;$TaskSid)"
     foreach ($archive in @(Get-ChildItem -LiteralPath $archives -Force)) {
@@ -175,6 +179,7 @@ try {
     $priorMaintenance = Get-ScheduledTask -TaskPath '\' -TaskName $controlTask -ErrorAction SilentlyContinue
     $restorePriorMaintenance = $false
     if ($priorMaintenance -and $priorMaintenance.State -eq 'Running') { throw 'Дождитесь окончания обслуживания архива.' }
+    $previousWorkerXml=$null
     if ($priorMaintenance) {
         # На старой версии worker читает настройку при старте. Сначала запрещаем
         # новые запуски, затем проверяем уже запущенные экземпляры Планировщика.
@@ -194,6 +199,7 @@ try {
         Assert-RegularPath $workerLock
         $lockedWorker = Enter-FileLock $workerLock
     }
+    if ($previous.custodianSid) { Restore-UsbPendingArchives $previous }
     $priorCollector = Get-ScheduledTask -TaskPath '\' -TaskName $collectorTask -ErrorAction SilentlyContinue
     if ($priorCollector -and $priorCollector.State -eq 'Running') {
         $restartPriorCollector = $true
@@ -216,9 +222,7 @@ try {
     $r = $readers.SID.Value
     if ($previous.readersSid -and $r -ne $previous.readersSid) { throw 'SID группы читателей изменился.' }
     $w = $collectorSid
-    # Дальше меняются права и файлы установки. Старый обработчик может работать
-    # только с полностью прежней конфигурацией; новый включаем после Save-Config.
-    $restorePriorMaintenance = $false
+    # Прежняя очередь остаётся доступной для отката до публикации новой конфигурации.
     # Задание читает сценарии с собственным SID, в том числе при ограниченном токене службы.
     Set-GuardedDirectory $app "$adminPath(A;OICI;0x1200a9;;;$w)"
     $config = [ordered]@{format=$sourceId; custodianMode='ExistingAdmin'; custodianAccount=$account;
@@ -238,6 +242,8 @@ try {
     Set-GuardedDirectory (Join-Path $store 'State') "$baseAcl$stateRule"
     Set-GuardedFile $lockFile "$baseFile(A;;0x12019f;;;$w)"
     Set-GuardedFile $active (Get-FileRules $config -WritableLog)
+    Set-GuardedFile $collectorHealth (Get-CollectorHealthRules $config)
+    [IO.File]::SetLastWriteTimeUtc($collectorHealth,[DateTime]::new(2000,1,1,0,0,0,[DateTimeKind]::Utc))
     # Наследуемый SACL защищает каталог; существующие и перемещаемые архивы
     # также проверяем отдельно, поскольку NTFS может сохранить прежний SACL при перемещении.
     Set-ArchiveAuditRule -Path $archives -Directory
@@ -245,13 +251,6 @@ try {
         if ($archive.Name -cmatch '\Ausb-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{32}\.jsonl\z') {
             if ($oldQueue -or $resumeHistory) { Set-GuardedFile $archive.FullName (Get-FileRules $config) }
             Set-ArchiveAuditRule -Path $archive.FullName
-        }
-    }
-    if ($oldQueue) {
-        # Отзываем у прежней УЗ прямые права на служебные файлы старого назначения.
-        foreach ($oldPath in $oldQueue) {
-            if ($lockedSubmit -and $oldPath -eq $oldSubmitPath) { continue }
-            if ([IO.File]::Exists($oldPath)) { Set-GuardedFile $oldPath $baseFile }
         }
     }
     # Файл запроса, замок и результат доступны SYSTEM и повышенному администратору.
@@ -274,9 +273,11 @@ try {
         if ($source -ine $dest) {
             $temp = $dest + '.setup.tmp'
             Assert-RegularPath $temp
-            [IO.File]::Copy($source,$temp,$true)
-            if ([IO.File]::Exists($dest)) { [IO.File]::Replace($temp,$dest,[Management.Automation.Language.NullString]::Value,$false) }
-            else { [IO.File]::Move($temp,$dest) }
+            try {
+                [IO.File]::Copy($source,$temp,$true)
+                if ([IO.File]::Exists($dest)) { [IO.File]::Replace($temp,$dest,[Management.Automation.Language.NullString]::Value,$false) }
+                else { [IO.File]::Move($temp,$dest) }
+            } finally { if ([IO.File]::Exists($temp)) { [IO.File]::Delete($temp) } }
         }
     }
     # Добавляем к разрешениям журнала Security чтение для SID сборщика.
@@ -320,6 +321,11 @@ try {
     $adminPrincipal = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest
     $worker = New-ScheduledTaskAction -Execute $psExe -Argument ($pwshFlags + '"' + (Join-Path $app 'Maintenance.ps1') + '" -Action Worker') -WorkingDirectory $app
     $workerOptions = New-ScheduledTaskSettingsSet -Disable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 5)
+    if ($priorMaintenance) {
+        $previousWorker=$scheduler.GetFolder('\').GetTask($controlTask)
+        $previousWorkerAcl=$previousWorker.GetSecurityDescriptor(4)
+        $previousWorkerXml=$previousWorker.Xml
+    }
     [void](Register-ScheduledTask -TaskName $controlTask -Action $worker -Principal $adminPrincipal -Trigger $boot -Settings $workerOptions -Force)
     $sched = New-Object -ComObject 'Schedule.Service'
     $sched.Connect()
@@ -329,12 +335,19 @@ try {
     # Задача начинает принимать запросы только после публикации новой конфигурации.
     [void](Get-SelectedLocalAdmin $c)
     Save-Config $config
+    $previousWorkerXml=$null
+    $restorePriorMaintenance=$false
+    $enableCommittedWorker=$true
+    [void](Enable-ScheduledTask -TaskPath '\' -TaskName $controlTask)
+    $enableCommittedWorker=$false
     if ($lockedSubmit) {
         $lockedSubmit.Dispose()
         $lockedSubmit = $null
         Set-GuardedFile $oldSubmitPath $baseFile
     }
-    [void](Enable-ScheduledTask -TaskPath '\' -TaskName $controlTask)
+    foreach ($oldPath in $oldQueue) {
+        if ($oldPath -ne $oldSubmitPath -and [IO.File]::Exists($oldPath)) { Set-GuardedFile $oldPath $baseFile }
+    }
     $lockedWorker.Dispose()
     $lockedWorker = $null
     $start = [DateTime]::UtcNow
@@ -349,8 +362,12 @@ try {
             $rows = Get-Content -LiteralPath $active -Encoding UTF8 -Tail 80 -ErrorAction Stop
             foreach ($line in $rows) {
                 if ($line -notmatch '"key"\s*:\s*"ready"') { continue }
-                $row = $line | ConvertFrom-Json -ErrorAction Stop
-                if ($row.type -eq 'status' -and $row.key -eq 'ready' -and [DateTimeOffset]::Parse($row.time).UtcDateTime -ge $start) {
+                # После аварийного завершения в журнале может остаться незавершённая строка.
+                try { $row = $line | ConvertFrom-Json -ErrorAction Stop }
+                catch [ArgumentException], [InvalidOperationException] { continue }
+                $time=[DateTimeOffset]::MinValue
+                if ($row.type -eq 'status' -and $row.key -eq 'ready' -and
+                    [DateTimeOffset]::TryParse([string]$row.time,[ref]$time) -and $time.UtcDateTime -ge $start) {
                     $ready = $true; break
                 }
             }
@@ -362,7 +379,8 @@ try {
     if ($EnableHotPlugSecureOpen) {
         $key = 'HKLM:\SYSTEM\CurrentControlSet\Control\Storage'
         if (!(Test-Path -LiteralPath $key)) { [void](New-Item -Path $key -Force) }
-        $confirmed = $false
+        $storage = Get-Item -LiteralPath $key
+        $confirmed = $storage.GetValue('HotPlugSecureOpen') -eq 1 -and $storage.GetValueKind('HotPlugSecureOpen') -eq 'DWord'
         for ($attempt = 1; $attempt -le 3 -and !$confirmed; $attempt++) {
             [void](New-ItemProperty -LiteralPath $key -Name HotPlugSecureOpen -PropertyType DWord -Value 1 -Force)
             foreach ($delay in 1,2) {
@@ -405,9 +423,19 @@ try {
     Write-Host 'После добавления в группу читателей выйдите из Windows и войдите снова. Переподключите тестовый СНИ и проверьте запись и чтение файла по имени.'
 } finally {
     if ($lockedWorker) { $lockedWorker.Dispose() }
-    if ($restorePriorMaintenance) {
-        try { [void](Enable-ScheduledTask -InputObject $priorMaintenance) }
-        catch { Write-Warning "Не удалось возобновить обслуживание архивов: $_" }
+    if ($restorePriorMaintenance -or $previousWorkerXml) {
+        try {
+            if ($previousWorkerXml) {
+                # XML снят после выключения задания. Восстанавливаем права до запуска.
+                $priorMaintenance=Register-ScheduledTask -TaskPath '\' -TaskName $controlTask -Xml $previousWorkerXml -Force
+                $scheduler.GetFolder('\').GetTask($controlTask).SetSecurityDescriptor($previousWorkerAcl,0)
+            }
+            if ($restorePriorMaintenance) { [void](Enable-ScheduledTask -InputObject $priorMaintenance) }
+        } catch { Write-Warning "Не удалось возобновить обслуживание архивов: $_" }
+    }
+    if ($enableCommittedWorker) {
+        try { [void](Enable-ScheduledTask -TaskPath '\' -TaskName $controlTask) }
+        catch { Write-Warning "Не удалось запустить новое обслуживание архивов: $_" }
     }
     if ($lockedSubmit) { $lockedSubmit.Dispose() }
     if ($restartPriorCollector) {

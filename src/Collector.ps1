@@ -7,6 +7,7 @@ $root = Join-Path $env:ProgramData 'LocalUsbAudit'
 $journal = Join-Path $root 'Data\Active\events.jsonl'
 $journalLock = Join-Path $root 'State\journal.lock'
 $checkpoint = Join-Path $root 'State\collector.json'
+$healthFile = Join-Path $root 'Data\collector.health'
 $utf8 = New-Object Text.UTF8Encoding($false)
 . (Join-Path $PSScriptRoot 'TransferAudit.ps1')
 . (Join-Path $PSScriptRoot 'ArchiveAudit.ps1')
@@ -28,24 +29,14 @@ public static class UsbAuditNative {
     [DllImport("kernel32.dll", SetLastError=true)]
     static extern bool WriteFile(SafeFileHandle file, byte[] bytes, int count,
         out int written, IntPtr overlapped);
+    [DllImport("kernel32.dll", SetLastError=true)]
+    static extern bool SetFileTime(SafeFileHandle file, IntPtr creation, IntPtr access, ref long writeTime);
     [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
     static extern bool MoveFileEx(string oldName, string newName, uint flags);
     [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
     static extern uint QueryDosDevice(string device, StringBuilder value, int size);
     [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
     static extern bool GetVolumeNameForVolumeMountPoint(string path, StringBuilder name, int size);
-    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
-    static extern IntPtr FindFirstVolume(StringBuilder volume, uint size);
-    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
-    static extern bool FindNextVolume(IntPtr handle, StringBuilder volume, uint size);
-    [DllImport("kernel32.dll")] static extern bool FindVolumeClose(IntPtr handle);
-    [DllImport("kernel32.dll", CharSet=CharSet.Unicode)]
-    static extern uint GetDriveType(string root);
-    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
-    static extern bool GetVolumePathNamesForVolumeName(string volume, [Out] char[] paths, uint size, out uint required);
-    [DllImport("kernel32.dll", SetLastError=true)]
-    static extern bool DeviceIoControl(SafeFileHandle handle,uint code,byte[] input,int sizeIn,
-        [Out] byte[] output,int sizeOut,out int returned,IntPtr overlapped);
     [DllImport("cfgmgr32.dll", CharSet=CharSet.Unicode)]
     static extern int CM_Locate_DevNodeW(out uint node, string id, uint flags);
     [DllImport("cfgmgr32.dll")]
@@ -62,60 +53,19 @@ public static class UsbAuditNative {
             if (written != data.Length) throw new System.IO.IOException("Incomplete journal write");
         }
     }
+    public static void SetHeartbeat(string path, long writeTime) {
+        using(var h = CreateFile(path, 0x100, 7, IntPtr.Zero, 3, 0, IntPtr.Zero)) {
+            if (h.IsInvalid || !SetFileTime(h, IntPtr.Zero, IntPtr.Zero, ref writeTime))
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+        }
+    }
     public static void ReplaceState(string temporary, string destination) {
         if (!MoveFileEx(temporary,destination,1|8))
             throw new Win32Exception(Marshal.GetLastWin32Error());
     }
-    public static int ProbeRoot(string path) {
-        using(var h=CreateFile(path,1,7,IntPtr.Zero,3,0x02000000,IntPtr.Zero))
-            return h.IsInvalid ? Marshal.GetLastWin32Error() : 0;
-    }
     public static string NtName(string alias) {
         var value = new StringBuilder(32768);
         return QueryDosDevice(alias, value, value.Capacity) == 0 ? null : value.ToString();
-    }
-    static bool IsLocalStorage(string volume) {
-        using(var handle=CreateFile(volume.TrimEnd('\\'),0,7,IntPtr.Zero,3,0,IntPtr.Zero)) {
-            if(handle.IsInvalid) return false;
-            // STORAGE_DEVICE_DESCRIPTOR.BusType. USB SSD тоже может иметь тип DRIVE_FIXED.
-            var query=new byte[12]; var descriptor=new byte[1024]; int returned;
-            if(!DeviceIoControl(handle,0x2d1400,query,query.Length,descriptor,descriptor.Length,out returned,IntPtr.Zero) || returned<32) return false;
-            switch(BitConverter.ToInt32(descriptor,28)) {
-                case 1: case 2: case 3: case 8: case 10: case 11: case 14: case 16: case 17: case 18: case 19: return true;
-                default: return false;
-            }
-        }
-    }
-    // У тома могут быть буква, несколько точек монтирования или только каталог на другом томе.
-    public static System.Collections.Generic.Dictionary<string,string> LocalRoots() {
-        var roots=new System.Collections.Generic.Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
-        var name=new StringBuilder(1024);
-        IntPtr handle=FindFirstVolume(name,(uint)name.Capacity);
-        if (handle==new IntPtr(-1)) throw new Win32Exception(Marshal.GetLastWin32Error());
-        try {
-            do {
-                string volume=name.ToString();
-                if (GetDriveType(volume)!=3 || !IsLocalStorage(volume)) continue;
-                uint size;
-                GetVolumePathNamesForVolumeName(volume,null,0,out size);
-                if (size<2 || size>32768) continue;
-                var paths=new char[size];
-                if (!GetVolumePathNamesForVolumeName(volume,paths,size,out size)) continue;
-                string display=null;
-                foreach (string mounted in new string(paths).Split(new[]{'\0'},StringSplitOptions.RemoveEmptyEntries)) {
-                    if(mounted.Length<3 || mounted[1]!=':' || mounted[2]!='\\') continue;
-                    string root=mounted.TrimEnd('\\');
-                    roots[root]=root;
-                    if(display==null || root.Length<display.Length) display=root;
-                }
-                if(display==null) continue;
-                string guid=volume.TrimEnd('\\');
-                roots[guid]=display;
-                string nt=NtName(guid.Substring(4));
-                if(!String.IsNullOrEmpty(nt)) roots[nt]=display;
-            } while(FindNextVolume(handle,name,(uint)name.Capacity));
-        } finally {FindVolumeClose(handle);}
-        return roots;
     }
     public static string VolumeName(string root) {
         var value = new StringBuilder(1024);
@@ -233,29 +183,43 @@ function Get-DiskVolumes($Disk) {
 }
 
 # PnP-идентификатор и серийный номер берём из разных свойств диска. Поле серийного номера может быть пустым.
+function Test-UsbDisk($Disk) {
+    return ($Disk.InterfaceType -eq 'USB' -or $Disk.PNPDeviceID -like 'USBSTOR\*' -or
+        [UsbAuditNative]::IsUsb([string]$Disk.PNPDeviceID))
+}
+
 function Get-UsbSnapshot {
     $result = @{}
     foreach ($disk in (Get-CimInstance Win32_DiskDrive -Property Index,InterfaceType,PNPDeviceID,SerialNumber,Model)) {
         $id = [string]$disk.PNPDeviceID
         if (!$id) { continue }
         # По родительским устройствам PnP распознаём и USB-корпуса, зарегистрированные как SCSI.
-        if ($disk.InterfaceType -ne 'USB' -and $id -notlike 'USBSTOR\*' -and ![UsbAuditNative]::IsUsb($id)) { continue }
+        if (!(Test-UsbDisk $disk)) { continue }
         $serial = ([string]$disk.SerialNumber).Trim()
         if (!$serial) { $serial = $null }
+        $volumesUnavailable=$false
         try { $volumes=@(Get-DiskVolumes $disk) }
         catch {
             $volumes=@()
+            $volumesUnavailable=$true
             Add-Notice ('disk-volumes/'+$id) ('Не удалось получить тома USB-диска '+$id+': '+$_.Exception.Message)
         }
         $result[$id] = [pscustomobject]@{
             deviceId=$id; serial=$serial; model=[string]$disk.Model
-            volumes=$volumes
+            volumes=$volumes; volumesUnavailable=$volumesUnavailable
         }
     }
     return $result
 }
 function Get-Paths($Volumes) {
     foreach ($volume in $Volumes) { foreach ($path in $volume.paths) { $path.TrimEnd('\') } }
+}
+function Get-VolumeIdentity($Volume) {
+    # GUID тома устойчивее буквы и системного имени HarddiskVolumeN.
+    $paths=@(Get-Paths $Volume)
+    $guid=$paths | Where-Object { $_ -match '^\\\\\?\\Volume\{' } | Select-Object -First 1
+    if ($guid) { return $guid }
+    $paths | Where-Object { $_ -match '^\\Device\\HarddiskVolume\d+$' } | Select-Object -First 1
 }
 function Add-SessionRecord([string]$Type, [datetime]$Time, $Item, [string]$EndSource) {
     $fields=@{session=$Item.session; deviceId=$Item.deviceId; serial=$Item.serial
@@ -274,6 +238,9 @@ function Close-Session($Item, [datetime]$Time, [string]$EndSource) {
         # Между опросами буква или папка монтирования могла перейти другому тому.
         # Системное имя тома позволяет привязать запись даже непосредственно перед извлечением.
         if ($EndSource -eq 'inventory' -and $binding.path -match '^[a-z]:') { $binding.end=$Item.lastSeen }
+        if ($Item.volumeGap -and (Get-Instant $Item.volumeGap) -lt (Get-Instant $binding.end)) {
+            $binding.end=$Item.volumeGap
+        }
     }
     $type=if ($EndSource -in 'volumeEvent','inventory') { 'disconnect' } else { 'end_unknown' }
     Add-SessionRecord $type $Time $Item $EndSource
@@ -294,15 +261,22 @@ function Refresh-Inventory($Snapshot, $Signals, [datetime]$Now) {
         }
         # Уведомление об извлечении тома может прийти раньше, чем исчезнет сам диск.
         # Сохраняем его за этим сеансом, даже если буквы томов пропадут при следующем опросе.
-        if ($removed) { $s.removalSignal=[pscustomobject]@{time=Get-UtcText $removed.time;letters=$letters} }
+        if ($removed) { $s.removalSignal=[pscustomobject]@{time=Get-UtcText $removed.time} }
         elseif ($s.removalSignal -and ($Now-(Get-Instant $s.removalSignal.time)).TotalSeconds -gt 15) { $s.removalSignal=$null }
+        $present=$Snapshot.ContainsKey($id)
         $removalTime=$null
         $insertedAgain=$false
         if ($s.removalSignal) {
             $removalTime=Get-Instant $s.removalSignal.time
-            $insertedAgain=@($Signals | Where-Object { $_.kind -eq 2 -and $_.letter -in $s.removalSignal.letters -and $_.time -ge $removalTime -and $_.time -le $Now }).Count -gt 0
+            if ($present) {
+                # При повторном подключении Windows может выдать тому другую букву.
+                $currentLetters=@($Snapshot[$id].volumes | ForEach-Object { $_.letter } | Where-Object { $_ })
+                $arrival=$Signals | Where-Object {
+                    $_.kind -eq 2 -and $_.letter -in $currentLetters -and $_.time -ge $removalTime -and $_.time -le $Now
+                } | Select-Object -First 1
+                $insertedAgain=[bool]$arrival
+            }
         }
-        $present=$Snapshot.ContainsKey($id)
         if ($removalTime -and (!$present -or $insertedAgain)) {
             if ($s.firstAbsent -and $removalTime -gt (Get-Instant $s.firstAbsent)) {
                 Close-Session $s (Get-Instant $s.firstAbsent) 'inventory'
@@ -332,7 +306,7 @@ function Refresh-Inventory($Snapshot, $Signals, [datetime]$Now) {
             $start=$Now
             if ($arrival -and $arrival.time -le $Now -and (!$s -or $arrival.time -ge (Get-Instant $s.end))) { $start=$arrival.time }
             $s=[pscustomobject]@{session=[guid]::NewGuid().ToString(); deviceId=$id; serial=$device.serial; model=$device.model
-                start=Get-UtcText $start; end=$null; lastSeen=Get-UtcText $Now; firstAbsent=$null; removalSignal=$null
+                start=Get-UtcText $start; end=$null; lastSeen=Get-UtcText $Now; firstAbsent=$null; removalSignal=$null; volumeGap=$null
                 observedOnly=($start -eq $Now); volumes=$device.volumes; bindings=@()}
             foreach ($path in $paths) { $s.bindings+= [pscustomobject]@{path=$path;start=$s.start;end=$null} }
             $node=Get-ItemProperty -LiteralPath ('HKLM:\SYSTEM\CurrentControlSet\Enum\'+$id) -ErrorAction SilentlyContinue
@@ -340,30 +314,56 @@ function Refresh-Inventory($Snapshot, $Signals, [datetime]$Now) {
             $state.sessions+= $s
             Add-SessionRecord 'connect' $start $s
         } else {
-            $formerly=@($s.bindings | Where-Object { !$_.end } | ForEach-Object { $_.path })
+            if (!$s.PSObject.Properties['volumeGap']) { $s | Add-Member NoteProperty volumeGap $null }
+            if ($device.volumesUnavailable) {
+                if (!$s.volumeGap) { $s.volumeGap=$s.lastSeen }
+                $s.lastSeen=Get-UtcText $Now
+                # Краткий сбой чтения томов не должен разрывать их привязки к сеансу.
+                if (($Now-(Get-Instant $s.volumeGap)).TotalSeconds -lt 15) { continue }
+            }
             $changed=$false
             $unmounted=$s.lastSeen
-            if ($s.removalSignal -and (Get-Instant $s.removalSignal.time) -ge (Get-Instant $s.lastSeen)) {
+            if ($s.volumeGap) {
+                $unmounted=$s.volumeGap
+            } elseif ($s.removalSignal -and (Get-Instant $s.removalSignal.time) -ge (Get-Instant $s.lastSeen)) {
                 $unmounted=$s.removalSignal.time
             }
-            foreach ($b in $s.bindings) {
-                if (!$b.end -and $b.path -notin $paths) { $b.end=$unmounted; $changed=$true }
+            $verifiedPaths=$paths
+            if ($s.volumeGap -and $s.volumes.Count -and $paths.Count) {
+                # После паузы сохраняем общую букву только при совпадении самого тома.
+                $identities=@{}
+                foreach ($volume in $s.volumes) {
+                    $identity=Get-VolumeIdentity $volume
+                    foreach ($path in (Get-Paths $volume)) { $identities[$path]=$identity }
+                }
+                $verifiedPaths=@(foreach ($volume in $device.volumes) {
+                    $identity=Get-VolumeIdentity $volume
+                    foreach ($path in (Get-Paths $volume)) {
+                        if ($identity -and $identity -eq $identities[$path]) { $path }
+                    }
+                })
             }
+            foreach ($b in $s.bindings) {
+                if (!$b.end -and $b.path -notin $verifiedPaths) { $b.end=$unmounted; $changed=$true }
+            }
+            $formerly=@($s.bindings | Where-Object { !$_.end } | ForEach-Object { $_.path })
+            $earliestMount=Get-Instant $s.start
+            if ($s.volumeGap) { $earliestMount=Get-Instant $s.volumeGap }
             foreach ($path in $paths) {
                 if ($path -notin $formerly) {
                     $since=$Now
                     $mount=$device.volumes | Where-Object { $path -in @($_.paths | ForEach-Object { $_.TrimEnd('\') }) } | Select-Object -First 1
                     $arrival = $Signals | Where-Object { $_.kind -eq 2 -and $_.letter -eq $mount.letter } | Sort-Object time -Descending | Select-Object -First 1
-                    if ($arrival -and $arrival.time -ge (Get-Instant $s.start) -and $arrival.time -le $Now) { $since=$arrival.time }
+                    if ($arrival -and $arrival.time -ge $earliestMount -and $arrival.time -le $Now) { $since=$arrival.time }
                     $s.bindings+= [pscustomobject]@{path=$path;start=Get-UtcText $since;end=$null}
                     $changed=$true
                 }
             }
             $s.volumes=$device.volumes
             $s.lastSeen=Get-UtcText $Now
+            if (!$device.volumesUnavailable) { $s.volumeGap=$null }
             if ($changed) { New-Entry 'status' $Now @{kind='volumes';session=$s.session;volumes=$s.volumes;message='Изменились точки подключения тома.'} }
         }
-        Test-UsbVolumeAccess $s $Now
     }
 }
 
@@ -382,6 +382,12 @@ function Get-LogAnchor([string]$XPath, [bool]$Reverse) {
         }
     } finally { $reader.Dispose() }
 }
+function ConvertFrom-AuditHex([string]$Value) {
+    if ($Value -match '\A(?:0x)?([0-9a-f]{1,8})\z') {
+        return [Convert]::ToUInt32($Matches[1],16)
+    }
+}
+
 function Get-AccessDescription([uint32]$Mask) {
     $words=@()
     # Младшие биты маски имеют разные значения для файла и для каталога.
@@ -396,10 +402,23 @@ function Get-AccessDescription([uint32]$Mask) {
     $words -join ', '
 }
 # Для файлового события учитываем путь и время подключения: после извлечения букву диска может получить другой СНИ.
+function ConvertTo-SessionPath([string]$Path) {
+    if ($Path.StartsWith('\??\')) { $Path='\\?\'+$Path.Substring(4) }
+    if ($Path -match '^\\\\\?\\[A-Z]:') { $Path=$Path.Substring(4) }
+    return $Path
+}
+
+function Test-UsbFileAudit([uint32]$Mask,[string]$Path,$Session) {
+    # Чтение атрибутов/разрешений не сообщает об операции над данными. Не повторяем
+    # в своём журнале успешный просмотр корня; Windows Security хранит исходное событие.
+    if (($Mask -band [uint32]0x120088) -eq $Mask) { return $false }
+    if (($Mask -band [uint32]0x1200A9) -ne $Mask) { return $true }
+    $pathKey=(ConvertTo-SessionPath $Path).TrimEnd('\')
+    return $pathKey -notin @($Session.bindings | ForEach-Object { $_.path.TrimEnd('\') })
+}
+
 function Find-Session([string]$Path, [datetime]$Date) {
-    $normalized=$Path
-    if ($normalized.StartsWith('\??\')) { $normalized='\\?\' + $normalized.Substring(4) }
-    if ($normalized -match '^\\\\\?\\[A-Z]:') { $normalized=$normalized.Substring(4) }
+    $normalized=ConvertTo-SessionPath $Path
     $best=$null
     $length=-1
     foreach ($s in $state.sessions) {
@@ -416,72 +435,106 @@ function Find-Session([string]$Path, [datetime]$Date) {
     return $best
 }
 
-# ReadDirectoryChangesW сообщает о фактическом изменении имени и данных даже тогда,
-# когда Security записал только чтение корня. Дескриптор открываем по имени тома:
-# повторное назначение той же буквы диска не направит наблюдение на другой носитель.
-function New-VolumeChangeWatcher([string]$NtRoot) {
-    [UsbAuditDestinationWatcher]::new(('\\?\GLOBALROOT'+$NtRoot+'\'),$true)
-}
-function Update-VolumeChangeWatchers([datetime]$Now) {
-    $wanted=@{}
-    foreach ($session in $state.sessions) {
-        if ($session.end -or $session.removalSignal) { continue }
-        foreach ($volume in $session.volumes) {
-            $nt=$volume.paths | Where-Object { $_ -match '^\\Device\\HarddiskVolume\d+\\?$' } | Select-Object -First 1
-            if (!$nt) {
-                Add-Notice 'volume-watch-binding' 'Для тома СНИ не удалось определить системное имя. Наблюдение за его файловыми изменениями временно недоступно.'
-                continue
-            }
-            $nt=$nt.TrimEnd('\')
-            $key=$session.session+'|'+$nt
-            # При первом пропуске опроса сохраняем очередь открытого дескриптора тома.
-            # Следующий снимок уточнит границу сеанса, по которой отберём уведомления.
-            $wanted[$key]=!$session.firstAbsent
-            if (!$script:volumeWatches.ContainsKey($key)) {
-                $script:volumeWatches[$key]=@{nt=$nt;session=$session.session;watch=$null;retry=[datetime]::MinValue}
+function Import-SecurityRecord($Record,[datetime]$Date,[string]$XmlText,[string]$Epoch,[ref]$Unmapped) {
+    $xml=[xml]::new()
+    try { $xml.LoadXml($XmlText) }
+    catch [Xml.XmlException] {
+        Add-Notice 'security-invalid-xml' ("Пропущена запись журнала «Безопасность» $($record.RecordId) с некорректным XML.")
+        return
+    }
+    $fields=@{}
+    foreach ($node in $xml.Event.EventData.Data) {
+        if ($node.Name) { $fields[$node.Name]=[string]$node.'#text' }
+    }
+    $denied=([long]$record.Keywords -band 0x0010000000000000L) -ne 0
+    $archive=$null
+    if ($record.Task -eq 12800) {
+        $archive=ConvertFrom-ArchiveSecurityEvent -EventId $record.Id -Fields $fields -Denied $denied -ArchiveDirectory (Join-Path $root 'Data\Archive')
+    }
+    if ($record.Id -eq 6423 -or ($record.Id -eq 4656 -and !$archive -and $denied -and $record.Task -in 12800,12812)) {
+        Add-WindowsDeviceDenial $record $fields $date $denied $Epoch
+    } elseif ($record.Id -eq 6416) {
+        # Если носитель извлекли до обнаружения его томов, фиксируем распознавание Windows.
+        # Серийный номер и связь с файловыми операциями указываем только по данным СНИ.
+        $id=[string]$fields.DeviceId
+        if ($id -like 'USBSTOR\*' -or ([string]$fields.ClassId -eq '{4d36e967-e325-11ce-bfc1-08002be10318}' -and [UsbAuditNative]::IsUsb($id))) {
+            $known=@($state.sessions | Where-Object { $_.deviceId -eq $id -and
+                (Get-Instant $_.start) -le $date.AddSeconds(15) -and
+                (!$_.end -or (Get-Instant $_.end) -ge $date) })
+            if (!$known.Count) {
+                New-Entry 'status' $date @{kind='recognition';deviceId=$id;serial=$null;model=$fields.DeviceDescription
+                    message="Windows распознала USB-диск $id. Достоверный сеанс и серийный номер на момент события не установлены."
+                    recordId=[long]$record.RecordId;logEpoch=$Epoch}
             }
         }
-    }
-    foreach ($key in @($script:volumeWatches.Keys)) {
-        $slot=$script:volumeWatches[$key]
-        if ($wanted.ContainsKey($key) -and !$wanted[$key]) { continue }
-        if ($slot.watch) {
-            # Уже доставленные уведомления относятся к старому дескриптору. Их можно
-            # записать и после отсоединения, если время попадает в границы его сеанса.
-            foreach ($notice in $slot.watch.Drain()) {
-                if (!$notice.Path) { continue }
-                $when=[datetime]::new($notice.Ticks,[DateTimeKind]::Utc)
-                $path=$slot.nt+'\'+$notice.Path
-                $owner=Find-Session $path $when
-                if (!$owner -or $owner.session -ne $slot.session) { continue }
-                $fields=@{session=$slot.session;deviceId=$owner.deviceId;serial=$owner.serial;model=$owner.model
-                    path=$path;source='volumeWatcher';change=$notice.Change}
-                if ($notice.OldPath) { $fields.oldPath=$slot.nt+'\'+$notice.OldPath }
-                $fields.uid=[guid]::NewGuid().ToString()
-                Add-UsbDestinationNotice $path $owner $when $notice.Change $fields.uid $fields.oldPath
-                New-Entry 'file' $when $fields
-            }
-            $failure=$slot.watch.Error
-            if ($failure -or !$wanted.ContainsKey($key)) {
-                $slot.watch.Dispose()
-                $slot.watch=$null
-                if ($failure) {
-                    Add-Notice ('volume-watch-loss-'+$key) ('Перерыв наблюдения за изменениями на томе '+$slot.nt+': '+$failure)
-                    $slot.retry=$Now.AddSeconds(5)
+    } elseif ($archive) {
+        $archive.recordId=[long]$record.RecordId
+        $archive.logEpoch=$Epoch
+        New-Entry 'archiveAudit' $date $archive
+    } elseif ($record.Id -eq 4663 -and !$denied -and $fields.ObjectType -eq 'File' -and $fields.ObjectName) {
+        # Windows может отнести обращение к USB-файлу к File System или Removable Storage.
+        # Определяем СНИ по пути объекта и времени сеанса для обеих подкатегорий.
+        $match=Find-Session $fields.ObjectName $date
+        $mask=ConvertFrom-AuditHex $fields.AccessMask
+        if ($null -eq $mask) {
+            Add-Notice 'security-invalid-mask' ("Пропущена запись журнала «Безопасность» $($record.RecordId) без корректной маски доступа.")
+            return
+        }
+        # Служебные обращения сборщика исключаются из событий пользователя.
+        $ownRead=$fields.SubjectUserSid -eq 'S-1-5-19' -and (ConvertFrom-AuditHex $fields.ProcessId) -eq $PID
+        if ($match) {
+            $account=$fields.SubjectUserName
+            if ($fields.SubjectDomainName) { $account=$fields.SubjectDomainName+'\'+$account }
+            if (!$ownRead -and (Test-UsbFileAudit $mask $fields.ObjectName $match)) {
+                New-Entry 'file' $date @{session=$match.session;deviceId=$match.deviceId;serial=$match.serial;model=$match.model
+                    account=$account;path=$fields.ObjectName;process=$fields.ProcessName;action=Get-AccessDescription $mask
+                    accessMask=$fields.AccessMask;recordId=[long]$record.RecordId;logEpoch=$Epoch}
+                if ($Epoch -eq $state.logEpoch -and ($mask -band 7)) {
+                    $usbPath=ConvertTo-TransferSource $fields.ObjectName $match $date
+                    if ([IO.Path]::GetFileName($usbPath) -and $usbPath -notin @($match.bindings | ForEach-Object { $_.path })) {
+                        if ($script:transferFolders.Count -and ($mask -band 1)) {Add-TransferObservation 'read' $usbPath $fields $match $date $record.RecordId}
+                        if ($mask -band 6) {
+                            Add-TransferObservation 'write' $usbPath $fields $match $date $record.RecordId -ToUsb
+                            Add-AuditedUsbWrite $fields.ObjectName $usbPath $match $fields $date $record.RecordId
+                        }
+                    }
                 }
             }
-        }
-        if (!$wanted.ContainsKey($key)) {
-            $script:volumeWatches.Remove($key)
-        } elseif (!$slot.watch -and $Now -ge $slot.retry) {
-            try { $slot.watch=New-VolumeChangeWatcher $slot.nt }
-            catch {
-                Add-Notice ('volume-watch-open-'+$key) ('Наблюдение изменений на томе '+$slot.nt+' недоступно: '+$_.Exception.GetBaseException().Message)
-                $slot.retry=$Now.AddSeconds(30)
+        } elseif ($record.Task -eq 12812) {
+            $Unmapped.Value++
+        } elseif ($Epoch -eq $state.logEpoch -and !$ownRead -and ($mask -band 7) -and (Test-TransferSessionNear $date)) {
+            $local=ConvertTo-TransferDestination $fields.ObjectName
+            if ($local -and !(Find-Session $local $date)) {
+                if ($mask -band 6) {Add-TransferObservation 'write' $local $fields $null $date $record.RecordId}
+            }
+            if ($mask -band 1) {
+                # 4663 может уже существовать для любого файла на локальном диске.
+                # Папки из настроек определяют назначения только для обратного направления.
+                if (!$local) { $local=ConvertTo-LocalReadPath $fields.ObjectName $date }
+                if ($local -and !(Find-Session $local $date)) {Add-TransferObservation 'read' $local $fields $null $date $record.RecordId -ToUsb}
             }
         }
     }
 }
+
+function Read-DeferredSecurity([datetime]$Through,[ref]$Unmapped) {
+    if (!$state.PSObject.Properties['deferredSecurity']) {
+        $state | Add-Member NoteProperty deferredSecurity ([Collections.Generic.List[object]]::new())
+    } elseif ($state.deferredSecurity -isnot [Collections.Generic.List[object]]) {
+        $restored=[Collections.Generic.List[object]]::new()
+        foreach ($record in $state.deferredSecurity) { $restored.Add($record) }
+        $state.deferredSecurity=$restored
+    }
+    for ($i=0; $i -lt $state.deferredSecurity.Count;) {
+        $record=$state.deferredSecurity[$i]
+        $date=Get-Instant $record.time
+        if ($date -gt $Through) { $i++; continue }
+        Import-SecurityRecord $record $date $record.xml $record.logEpoch $Unmapped
+        $state.deferredSecurity.RemoveAt($i)
+        $script:securityDeferredDirty=$true
+    }
+}
+
 # Читаем события Windows после сохранённой позиции. В запись файла переносим процесс, пользователя и использованные права.
 function Import-SecurityEvents([datetime]$Through) {
     $script:backlog=$false
@@ -490,31 +543,49 @@ function Import-SecurityEvents([datetime]$Through) {
         # Если при запуске журнал был пуст или временно недоступен, учитываем и его первое событие.
         $baseline=$bound
         if ($state.baselineSince -and (Get-Instant $state.baselineSince) -lt $Through) { $baseline=$state.baselineSince }
-        $initial=Get-LogAnchor "*[System[TimeCreated[@SystemTime < '$baseline']]]" $true
+        # Ищем первое по номеру событие, которое попадает в период наблюдения.
+        $first=Get-LogAnchor "*[System[TimeCreated[@SystemTime >= '$baseline']]]" $false
+        if (!$first) {
+            # Для уже подтверждённых переносов ETW появление записи Security не требуется.
+            Complete-TransferObservations $Through
+            return
+        }
+        $initial=if ($first.id -gt 1) { Get-LogAnchor "*[System[EventRecordID < $($first.id)]]" $true }
         $state.cursor=0L
         $state.cursorTime=$null
         if ($initial) { $state.cursor=$initial.id; $state.cursorTime=$initial.time }
     }
     $latest=Get-LogAnchor "*[System[TimeCreated[@SystemTime <= '$bound']]]" $true
-    if (!$latest) { Complete-TransferObservations $Through; return }
     # После очистки Security номер записи может повториться. Сверяем также сохранённое время.
     $anchor=$null
-    if ($state.cursor -gt 0) { $anchor=Get-LogAnchor "*[System[EventRecordID=$($state.cursor)]]" $false }
-    if ($state.cursor -gt 0 -and (!$anchor -or $anchor.time -ne $state.cursorTime)) {
+    if ($latest -and $state.cursor -gt 0) { $anchor=Get-LogAnchor "*[System[EventRecordID=$($state.cursor)]]" $false }
+    if ($latest -and $state.cursor -gt 0 -and (!$anchor -or $anchor.time -ne $state.cursorTime)) {
         $oldest=Get-LogAnchor '*' $false
         if (!$oldest) { return }
         if ($oldest.id -gt $latest.id) { return }
+        if ($script:kernelObserver) { $script:kernelObserver.ResetAuditedWrites() }
         $state.cursor=[long]$oldest.id-1
         $state.logEpoch=[guid]::NewGuid().ToString()
-        $script:transferEvents.Clear()
+        # Старые ссылки Security больше не действуют. Пары с собственными чтением и записью ETW остаются.
+        [void]$script:transferEvents.RemoveAll([Predicate[object]]{
+            param($edge)
+            $edge.kind -notin 'kernel','kernelDone' -or $edge.auditedOnly
+        })
         $state.transferGapUntil=''
+        $script:transferWatchDirty=$true
         Add-Notice 'retention' 'Изменился или был перезаписан журнал «Безопасность». Сбор продолжен с доступных записей.'
     }
-    if ($state.cursor -ge $latest.id) { Complete-TransferObservations $Through; return }
+    $unmapped=0
+    Read-DeferredSecurity $Through ([ref]$unmapped)
+    if (!$latest -or $state.cursor -ge $latest.id) {
+        if ($unmapped) { Add-Notice 'unmapped' "Обнаружены операции со съёмными носителями без достоверной связи с сеансом. За этот опрос: $unmapped." }
+        Complete-TransferObservations $Through
+        return
+    }
     $range="(EventRecordID > $($state.cursor)) and (EventRecordID <= $($latest.id))"
     $query="*[System[(((EventID=4663 or (EventID=4656 and band(Keywords,4503599627370496))) and Task=12812) or ((EventID=4656 or EventID=4663) and Task=12800) or EventID=6416 or EventID=6423) and $range]]"
     $reader=New-SecurityReader $query $false
-    $unmapped=0
+    $deferredFull=$false
     try {
         for ($i=0; $i -lt 256; $i++) {
             $record=$reader.ReadEvent()
@@ -524,75 +595,19 @@ function Import-SecurityEvents([datetime]$Through) {
                 break
             }
             try {
-                $xml=[xml]$record.ToXml()
-                $fields=@{}
-                foreach ($node in $xml.Event.EventData.Data) { $fields[$node.Name]=[string]$node.'#text' }
                 $date=$record.TimeCreated.ToUniversalTime()
-                $denied=([long]$record.Keywords -band 0x0010000000000000L) -ne 0
-                $archive=$null
-                if ($record.Task -eq 12800) {
-                    $archive=ConvertFrom-ArchiveSecurityEvent -EventId $record.Id -Fields $fields -Denied $denied -ArchiveDirectory (Join-Path $root 'Data\Archive')
-                }
-                if ($record.Id -eq 6423 -or ($record.Id -eq 4656 -and !$archive -and $denied -and $record.Task -in 12800,12812)) {
-                    Add-WindowsDeviceDenial $record $fields $date $denied
-                } elseif ($record.Id -eq 6416) {
-                    # Если носитель извлекли до обнаружения его томов, фиксируем распознавание Windows.
-                    # Серийный номер и связь с файловыми операциями указываем только по данным СНИ.
-                    $id=[string]$fields.DeviceId
-                    if ($id -like 'USBSTOR\*' -or ([string]$fields.ClassId -eq '{4d36e967-e325-11ce-bfc1-08002be10318}' -and [UsbAuditNative]::IsUsb($id))) {
-                        $known=@($state.sessions | Where-Object { $_.deviceId -eq $id -and
-                            (Get-Instant $_.start) -le $date.AddSeconds(15) -and
-                            (!$_.end -or (Get-Instant $_.end) -ge $date) })
-                        if (!$known.Count) {
-                            New-Entry 'status' $date @{kind='recognition';deviceId=$id;serial=$null;model=$fields.DeviceDescription
-                                message="Windows распознала USB-диск $id. Достоверный сеанс и серийный номер на момент события не установлены."
-                                recordId=[long]$record.RecordId;logEpoch=$state.logEpoch}
-                        }
+                if ($date -gt $Through) {
+                    if ($state.deferredSecurity.Count -ge 1024) {
+                        $deferredFull=$true
+                        Add-Notice 'security-deferred-limit' 'Ждём записи журнала «Безопасность» с более поздними отметками времени. Позиция чтения сохранена.'
+                        break
                     }
-                } elseif ($archive) {
-                    $archive.recordId=[long]$record.RecordId
-                    $archive.logEpoch=$state.logEpoch
-                    New-Entry 'archiveAudit' $date $archive
-                } elseif ($record.Id -eq 4663 -and !$denied -and $fields.ObjectType -eq 'File' -and $fields.ObjectName) {
-                    # Windows может отнести обращение к USB-файлу к File System или Removable Storage.
-                    # Определяем СНИ по пути объекта и времени сеанса для обеих подкатегорий.
-                    $match=Find-Session $fields.ObjectName $date
-                    $mask=[convert]::ToUInt32($fields.AccessMask,16)
-                    # Собственные чтения при сверке SHA-256 не являются копированием пользователем.
-                    $ownRead=$fields.SubjectUserSid -eq 'S-1-5-19' -and $fields.ProcessId -and
-                        [convert]::ToUInt32($fields.ProcessId,16) -eq $PID
-                    if ($match) {
-                        $account=$fields.SubjectUserName
-                        if ($fields.SubjectDomainName) { $account=$fields.SubjectDomainName+'\'+$account }
-                        if (!$ownRead) {
-                            New-Entry 'file' $date @{session=$match.session;deviceId=$match.deviceId;serial=$match.serial;model=$match.model
-                                account=$account;path=$fields.ObjectName;process=$fields.ProcessName;action=Get-AccessDescription $mask
-                                accessMask=$fields.AccessMask;recordId=[long]$record.RecordId;logEpoch=$state.logEpoch}
-                            if ($mask -band 7) {
-                                $usbPath=ConvertTo-TransferSource $fields.ObjectName $match $date
-                                if ([IO.Path]::GetFileName($usbPath) -and $usbPath -notin @($match.bindings | ForEach-Object { $_.path })) {
-                                    if ($script:transferFolders.Count -and ($mask -band 1)) {Add-TransferObservation 'read' $usbPath $fields $match $date $record.RecordId}
-                                    if ($mask -band 6) {
-                                        Add-TransferObservation 'write' $usbPath $fields $match $date $record.RecordId -ToUsb
-                                        Add-AuditedUsbWrite $fields.ObjectName $usbPath $match $fields $date $record.RecordId
-                                    }
-                                }
-                            }
-                        }
-                    } elseif ($record.Task -eq 12812) {
-                        $unmapped++
-                    } elseif (!$ownRead -and ($mask -band 7) -and (Test-TransferSessionNear $date)) {
-                        $local=ConvertTo-TransferDestination $fields.ObjectName
-                        if ($local -and !(Find-Session $local $date)) {
-                            if ($mask -band 6) {Add-TransferObservation 'write' $local $fields $null $date $record.RecordId}
-                        }
-                        if ($mask -band 1) {
-                            # 4663 может уже существовать для любого файла на локальном диске.
-                            # Папки из настроек определяют назначения только для обратного направления.
-                            if (!$local) { $local=ConvertTo-LocalReadPath $fields.ObjectName $date }
-                            if ($local -and !(Find-Session $local $date)) {Add-TransferObservation 'read' $local $fields $null $date $record.RecordId -ToUsb}
-                        }
-                    }
+                    # Номер события сохраняем вместе с его содержимым до продвижения курсора.
+                    $state.deferredSecurity.Add([pscustomobject]@{RecordId=[long]$record.RecordId; Id=$record.Id; Task=$record.Task
+                        Keywords=[long]$record.Keywords; time=Get-UtcText $date; xml=$record.ToXml(); logEpoch=$state.logEpoch})
+                    $script:securityDeferredDirty=$true
+                } else {
+                    Import-SecurityRecord $record $date ($record.ToXml()) $state.logEpoch ([ref]$unmapped)
                 }
                 $state.cursor=[long]$record.RecordId
                 $state.cursorTime=Get-UtcText $date
@@ -600,8 +615,9 @@ function Import-SecurityEvents([datetime]$Through) {
         }
     } finally { $reader.Dispose() }
     if ($state.cursor -lt $latest.id) {
-        $script:backlog=$true
-        if ($state.cursorTime) { Complete-TransferObservations (Get-Instant $state.cursorTime) }
+        $script:backlog=!$deferredFull
+        # Следующая порция может содержать более раннее событие. Время курсора само по себе
+        # не подтверждает, что все источники до этой отметки обработаны.
         if ($state.cursorTime -and ($Through-(Get-Instant $state.cursorTime)).TotalMinutes -gt 2) {
             Add-Notice 'backlog' 'Сборщик обрабатывает накопленные события. Последние операции появятся с задержкой.'
         }
@@ -630,7 +646,6 @@ try {
     catch { Add-Notice 'denial-config' ('Ошибка настройки источников запрета: '+$_.Exception.Message) }
     $lastDenialRead=[datetime]::MinValue
     Initialize-TransferQueue
-    $script:volumeWatches=@{}
     $script:transferFolders=@()
     try { $script:transferFolders=@(Get-TransferFolders (Join-Path $PSScriptRoot 'destinations.json')) }
     catch { Add-Notice 'destination-config' ('Ошибка настроек папок назначения: '+$_.Exception.Message) }
@@ -648,6 +663,8 @@ try {
     $lastScan=[datetime]::MinValue
     $lastRead=[datetime]::MinValue
     $lastCommit=[datetime]::MinValue
+    $lastHeartbeat=[datetime]::MinValue
+    $securityHealthy=$false
     $watchConnected=$false
     $lastAttempt=[datetime]::MinValue
     $retryScan=[datetime]::MinValue
@@ -708,7 +725,6 @@ try {
             Read-DenialSources
             $lastDenialRead=$now
         }
-        Update-VolumeChangeWatchers $now
         Update-KernelTransferObserver $now
         if ($script:transferFolders.Count) { Update-TransferWatchers $watchConnected $now }
         if ($lastScan -gt [datetime]::MinValue -and ($script:backlog -or ($now-$lastRead).TotalSeconds -ge 1)) {
@@ -729,25 +745,32 @@ try {
                         $notified=Get-Instant $s.removalSignal.time
                         if ($notified -lt $through) { $through=$notified }
                     }
+                    if (!$s.end -and $s.volumeGap -and $s.volumes.Count) {
+                        $lastVerified=Get-Instant $s.volumeGap
+                        if ($lastVerified -lt $through) { $through=$lastVerified }
+                    }
                     if (!$s.end -and $s.firstAbsent) {
                         $lastSeen=Get-Instant $s.lastSeen
                         if ($lastSeen -lt $through) { $through=$lastSeen }
                     }
                 }
                 Import-SecurityEvents ($through.AddSeconds(-2))
+                $securityHealthy=$true
                 if (!$ready) {
                     New-Entry 'status' ([datetime]::UtcNow) @{key='ready';message='Сборщик готов. Опрос устройств и чтение журнала «Безопасность» доступны.'}
                     $ready=$true
                 }
                 if ($state.cursor -ne $before) { $dirty=$true }
             } catch {
+                $securityHealthy=$false
                 Add-Notice 'security-error' ('Чтение журнала «Безопасность» недоступно: '+$_.Exception.Message)
                 # Данные ETW самостоятельны, даже если Windows временно запрещает чтение Security.
                 if ($through) {Complete-TransferObservations ($through.AddSeconds(-2)) -KernelOnly}
             }
             $lastRead=$now
         }
-        if ($script:pending.Count -or $script:transferWatchDirty -or ($dirty -and ($now-$lastCommit).TotalSeconds -ge 30)) {
+        if ($script:pending.Count -or $script:transferWatchDirty -or $script:securityDeferredDirty -or
+            ($dirty -and ($now-$lastCommit).TotalSeconds -ge 30)) {
             # Закрытый сеанс нужен для привязки запоздавших событий Security.
             # Его удаление из рабочего списка сохраняет историю в журнале.
             $cutoff=$now.AddHours(-1)
@@ -758,13 +781,19 @@ try {
             $state.sessions=@($state.sessions | Where-Object { !$_.end -or (Get-Instant $_.end) -ge $cutoff })
             Commit-State
             $script:transferWatchDirty=$false
+            $script:securityDeferredDirty=$false
             $lastCommit=$now
+        }
+        if ($securityHealthy -and ($now-$lastScan).TotalSeconds -lt 15 -and ($now-$lastHeartbeat).TotalSeconds -ge 10) {
+            # Подтверждаем только цикл с рабочим опросом, чтением Security и сохранением данных.
+            $lastHeartbeat=$now
+            try { [UsbAuditNative]::SetHeartbeat($healthFile,$now.ToFileTimeUtc()) }
+            catch { Add-Notice 'collector-health' ('Не удалось обновить метку состояния сборщика: '+$_.Exception.GetBaseException().Message) }
         }
         if ($script:backlog) { Start-Sleep -Milliseconds 50 } else { Start-Sleep -Milliseconds 700 }
     }
 } finally {
     if ($script:kernelObserver) {$script:kernelObserver.Dispose()}
-    if ($script:volumeWatches) { foreach ($slot in $script:volumeWatches.Values) { if ($slot.watch) { $slot.watch.Dispose() } } }
     if ($script:folderWatches) { foreach ($watch in $script:folderWatches.Values) { $watch.Dispose() } }
     if ($subscription) { Unregister-Event -SourceIdentifier $source -ErrorAction SilentlyContinue }
     $instance.Dispose()
