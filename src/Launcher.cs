@@ -17,8 +17,8 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using System.Xml;
 
-[assembly: AssemblyVersion("1.3.7.0")]
-[assembly: AssemblyFileVersion("1.3.7.0")]
+[assembly: AssemblyVersion("1.3.8.0")]
+[assembly: AssemblyFileVersion("1.3.8.0")]
 
 internal static class UsbAudit
 {
@@ -590,18 +590,34 @@ internal static class UsbAudit
 
     // Шаблон и сценарий берём из открытого EXE, чтобы уже собранные журналы
     // можно было просмотреть новой версией без перезапуска или обновления сборщика.
-    private static PsResult GenerateReport(string archive)
+    private static PsResult GenerateReport(string archive, string destination)
     {
         const string command =
             "$code=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::ReadLine())).TrimStart([char]0xfeff);" +
             "$viewer=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd()));" +
             "$options=@{ViewerTemplate=$viewer;NoOpen=$true};" +
             "if($env:LOCALUSBAUDIT_ARCHIVE){$options.ArchiveName=$env:LOCALUSBAUDIT_ARCHIVE};" +
+            "if($env:LOCALUSBAUDIT_REPORT_PATH){$options.OutputPath=$env:LOCALUSBAUDIT_REPORT_PATH;$options.RequireComplete=$true};" +
             "& ([scriptblock]::Create($code)) @options";
         string input = Convert.ToBase64String(Resource("Report.ps1")) + "\n" +
             Convert.ToBase64String(Resource("viewer.html"));
-        var environment = new Dictionary<string,string>{{"LOCALUSBAUDIT_ARCHIVE", archive ?? ""}};
+        var environment = new Dictionary<string,string> {
+            {"LOCALUSBAUDIT_ARCHIVE", archive ?? ""},
+            {"LOCALUSBAUDIT_REPORT_PATH", destination ?? ""}
+        };
         return PowerShell(command, Environment.SystemDirectory, input, environment);
+    }
+
+    internal static bool HasReportData()
+    {
+        string data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), @"LocalUsbAudit\Data");
+        return Directory.Exists(Path.Combine(data, "Active")) || Directory.Exists(Path.Combine(data, "Archive"));
+    }
+
+    internal static void SaveReport(string destination)
+    {
+        if (String.IsNullOrEmpty(destination)) throw new ArgumentException("Укажите путь для копии отчёта.");
+        GenerateReport(null, Path.GetFullPath(destination)).RequireSuccess();
     }
 
     // Отчёт открывается с правами текущего читателя. Диагностика относится к установленному сборщику.
@@ -614,7 +630,7 @@ internal static class UsbAudit
         switch (action)
         {
             case "report":
-                result = GenerateReport(archive);
+                result = GenerateReport(archive, null);
                 break;
             case "check":
                 result = PowerShell("& .\\Check.ps1;exit $LASTEXITCODE", Installed, null, null);
@@ -724,6 +740,7 @@ internal sealed class Dashboard : Form
 {
     private readonly Label state = new Label();
     private readonly Button report = Button("Открыть журнал");
+    private readonly Button save = Button("Сохранить копию…");
     private readonly Button check = Button("Проверить");
     private readonly Button archives = Button("Архивы…");
     private readonly Button install = Button("Установить");
@@ -740,7 +757,7 @@ internal sealed class Dashboard : Form
     {
         Text = UsbAudit.Title; Font = new Font("Segoe UI", 10);
         AutoScaleMode = AutoScaleMode.Dpi; StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(545, 180); MinimumSize = new Size(500, 208);
+        ClientSize = new Size(700, 180); MinimumSize = new Size(640, 208);
         var panel = new TableLayoutPanel {Dock=DockStyle.Fill, Padding=new Padding(18), RowCount=3, ColumnCount=1};
         panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -748,9 +765,10 @@ internal sealed class Dashboard : Form
             Font=new Font(Font, FontStyle.Bold)}, 0, 0);
         state.Dock = DockStyle.Fill; state.TextAlign = ContentAlignment.MiddleLeft; panel.Controls.Add(state, 0, 1);
         var buttons = new FlowLayoutPanel {AutoSize=true, Dock=DockStyle.Fill};
-        buttons.Controls.AddRange(new Control[]{report, check, archives, install}); panel.Controls.Add(buttons, 0, 2);
+        buttons.Controls.AddRange(new Control[]{report, save, check, archives, install}); panel.Controls.Add(buttons, 0, 2);
         Controls.Add(panel);
         report.Click += async delegate { await Run("report"); };
+        save.Click += async delegate { await SaveCopy(); };
         check.Click += async delegate { await Run("check"); };
         install.Click += async delegate { await Run("install"); };
         archives.Click += delegate { using (var form = new Archives()) form.ShowDialog(this); };
@@ -761,12 +779,40 @@ internal sealed class Dashboard : Form
     {
         bool present = UsbAudit.Files.All(n=>File.Exists(Path.Combine(UsbAudit.Installed,n)));
         bool partial = Directory.Exists(UsbAudit.Installed);
-        report.Enabled = check.Enabled = archives.Enabled = present && !busy;
+        report.Enabled = save.Enabled = (present || UsbAudit.HasReportData()) && !busy;
+        check.Enabled = archives.Enabled = present && !busy;
         install.Enabled = !busy; install.Text = partial ? "Обновить" : "Установить";
         if (!busy) state.Text = present ? "Компоненты установлены. Состояние сбора доступно по кнопке «Проверить»." :
             partial ? "Установка неполна. Обновите компоненты." :
+            UsbAudit.HasReportData() ? "Доступна сохранённая история. Для сбора новых событий установите компоненты." :
             "Для начала сбора установите компоненты на этом компьютере.";
     }
+    private async Task SaveCopy()
+    {
+        using (var dialog = new SaveFileDialog { Filter="Отчёт HTML (*.html)|*.html", DefaultExt="html",
+            AddExtension=true, OverwritePrompt=true, FileName="Журнал USB.html", Title="Сохранить копию журнала USB" })
+        {
+            if (dialog.ShowDialog(this) != DialogResult.OK) return;
+            string path = dialog.FileName;
+            busy=true;
+            RefreshState();
+            state.Text="Сохраняется копия отчёта…";
+            string result;
+            try
+            {
+                await Task.Run(()=>UsbAudit.SaveReport(path));
+                result="Копия сохранена: " + path;
+            }
+            catch (Exception e)
+            {
+                result="Копию сохранить не удалось.";
+                MessageBox.Show(this,e.Message,UsbAudit.Title,MessageBoxButtons.OK,MessageBoxIcon.Error);
+            }
+            finally { busy=false; RefreshState(); }
+            state.Text=result;
+        }
+    }
+
     private async Task Run(string action)
     {
         if (busy) return;

@@ -16,7 +16,7 @@
 </head>
 <body>
 <main>
-<header class="mast"><div><span id="demo" class="demo" hidden>Демонстрационные данные</span><h1>Журнал USB</h1><p class="sub" id="as-of"></p><p class="sub" id="live-state"></p></div><button class="btn strong" type="button" id="export">Сохранить копию отчёта</button></header>
+<header class="mast"><div><span id="demo" class="demo" hidden>Демонстрационные данные</span><h1>Журнал USB</h1><p class="sub" id="as-of"></p><p class="sub" id="live-state">Откройте сохранённый HTML-файл в браузере с включённым JavaScript.</p><p class="sub" id="export-state" role="status"></p></div><button class="btn strong" type="button" id="export" disabled>Сохранить копию отчёта</button></header>
 <section class="metrics" aria-label="Всего в открытом отчёте"><div class="metric"><strong id="total-devices">0</strong><span>Носителей</span></div><div class="metric"><strong id="total-sessions">0</strong><span>Подключений</span></div><div class="metric"><strong id="total-files">0</strong><span id="total-files-label">Строк изменений</span></div></section>
 <details id="alarm" class="box notice" hidden><summary>Состояние сбора <span class="small" id="notice-count"></span></summary><ul id="notice-list"></ul><div id="notice-pages"></div></details>
 <section class="box panel" aria-label="Фильтры"><div class="tools"><label>Файловые операции<select id="file-mode"><option value="changes" selected>Изменения файлов</option><option value="all">Все обращения</option></select></label><label class="wide">Поиск<input id="search" type="search" autocomplete="off" placeholder="Идентификатор, серийный номер, файл или учётная запись"></label><label class="period">Дата с<input type="date" id="from"></label><label class="period">Дата по<input type="date" id="to"></label><button type="button" id="reset" class="btn">Сбросить</button></div><p id="range-error" role="alert"></p></section>
@@ -715,6 +715,8 @@ $('search').addEventListener('input',()=>{clearTimeout(filterTimer);filterTimer=
 for(const k of ['from','to'])$(k).addEventListener('change',filterReport);
 $('reset').onclick=()=>{clearTimeout(filterTimer);for(const k of ['search','from','to'])$(k).value='';$('file-mode').value='changes';filterReport()};
 $('export').onclick=()=>{
+    const status=$('export-state');
+    try {
     const copy=document.documentElement.cloneNode(true);
     copy.querySelectorAll('link[data-refresh]').forEach(node=>node.remove());
     const policy=copy.querySelector('meta[http-equiv="Content-Security-Policy"]');
@@ -725,10 +727,16 @@ $('export').onclick=()=>{
         const bytes=new TextEncoder().encode(JSON.stringify(portableMeta));
         embedded.textContent=btoa(Array.from(bytes,c=>String.fromCharCode(c)).join(''));
     }
-    copy.querySelector('#live-state').textContent='Сохранённый снимок';
+    copy.querySelector('#live-state').textContent='Откройте сохранённый HTML-файл в браузере с включённым JavaScript.';
+    copy.querySelector('#export-state').textContent='';
+    copy.querySelector('#export').disabled=true;
     for(const sel of ['table tbody','#notice-list','#device-pages','#session-pages','#file-pages','#notice-pages','#archive-pages','#transfer-pages','#command-pages'])copy.querySelectorAll(sel).forEach(node=>node.replaceChildren());
     const url=URL.createObjectURL(new Blob(['<!doctype html>\n',copy.outerHTML],{type:'text/html;charset=utf-8'}));
     const a=el('a');a.href=url;a.download='Журнал USB.html';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
+    status.textContent='Копия передана браузеру. Если загрузка не появилась, используйте «Сохранить копию…» в окне USB-Audit.';
+    } catch {
+        status.textContent='Не удалось начать загрузку. Используйте «Сохранить копию…» в окне USB-Audit.';
+    }
 };
 // Браузер проверяет в своей папке только CSS-метку с номером версии и временем.
 // Экспорт и копия в другой папке сохраняют снимок и не обращаются к исходному компьютеру.
@@ -744,6 +752,7 @@ if(saved){
     for(const k of ['file','transfer','command','archive','notice'])page[k]=saved.pages[k]||0;
     drawFiles();drawTransfers();drawArchiveAudit();drawNotices();
 }
+$('export').disabled=false;
 if(!live) $('live-state').textContent='Сохранённый снимок';
 else {
     const unavailable='Автообновление недоступно. Показан последний сформированный отчёт.';

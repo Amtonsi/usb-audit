@@ -135,6 +135,8 @@ try {
     await fs.unlink(archiveFile);
     await until('Удалённый архив исключён',()=>evaluate("document.getElementById('total-devices')?.textContent==='1'"));
     names.push('сохранение полного отчёта при ручном открытии и при обновлении, отдельный неполный снимок, создание и удаление архива');
+    await evaluate("(()=>{const original=URL.createObjectURL;try{URL.createObjectURL=()=>{throw Error('test')};document.getElementById('export').click()}finally{URL.createObjectURL=original}})()");
+    assert.match(await evaluate("document.getElementById('export-state').textContent"), /Не удалось начать загрузку/);
     await command('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:downloads});
     await evaluate("document.getElementById('export').click()");
     const saved=await until('Портативный HTML',async()=>(await fs.readdir(downloads)).find(f=>f.endsWith('.html')));
