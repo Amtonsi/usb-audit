@@ -1,0 +1,57 @@
+[
+  {
+    "type": "file",
+    "time": "2026-12-05T13:42:40.192197200Z",
+    "change": "created"
+  },
+  {
+    "type": "file",
+    "time": "2026-12-05T13:42:37.686151500Z",
+    "accessMask": "0x2",
+    "recordId": 244302
+  },
+  {
+    "type": "file",
+    "time": "2026-12-05T13:42:37.686271200Z",
+    "accessMask": "0x4",
+    "recordId": 244304
+  },
+  {
+    "type": "file",
+    "time": "2026-12-05T13:42:45.318124200Z",
+    "change": "changed"
+  },
+  {
+    "type": "file",
+    "time": "2026-12-05T13:42:45.318124200Z",
+    "change": "changed"
+  },
+  {
+    "type": "transfer",
+    "time": "2026-12-05T13:42:37.686151500Z",
+    "direction": "toUsb",
+    "sourcePath": "C:\\UsbAuditQA\\UsbAuditCopy-7b19fc31a6d846ddbc44f8a78686afc2\\UsbAuditCopy-7b19fc31a6d846ddbc44f8a78686afc2.bin",
+    "destination": "E:\\UsbAuditCopy-7b19fc31a6d846ddbc44f8a78686afc2.bin",
+    "evidence": "pairedAccess",
+    "destinationRecordId": 244302
+  },
+  {
+    "type": "file",
+    "time": "2026-12-05T13:42:49.725781300Z",
+    "accessMask": "0x1",
+    "recordId": 244305
+  },
+  {
+    "type": "transfer",
+    "time": "2026-12-05T13:42:50.443194500Z",
+    "direction": "fromUsb",
+    "sourcePath": "\\Device\\HarddiskVolume4\\UsbAuditCopy-7b19fc31a6d846ddbc44f8a78686afc2.bin",
+    "destination": "C:\\UsbAuditQA\\UsbAuditCopy-7b19fc31a6d846ddbc44f8a78686afc2\\back\\UsbAuditCopy-7b19fc31a6d846ddbc44f8a78686afc2.bin",
+    "evidence": "observedCreation"
+  },
+  {
+    "type": "file",
+    "time": "2026-12-05T13:43:09.842334Z",
+    "change": "deleted"
+  }
+]

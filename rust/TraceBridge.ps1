@@ -1,0 +1,71 @@
+# The Rust service requests one snapshot at a time. The existing ETW callbacks keep
+# collecting on their own threads while there is a mounted USB storage volume.
+[Console]::InputEncoding=[Text.UTF8Encoding]::new($false)
+$trace=$null
+$fixed=@{}
+$nextFixed=[datetime]::MinValue
+$nextCounters=[datetime]::MinValue
+$lastWarning=''
+try {
+    while ($null -ne ($request=[Console]::ReadLine())) {
+        try {
+            $devices=@(Get-UsbDevices)
+            $usb=[string[]]@($devices | ForEach-Object {$_.volumes} | ForEach-Object {$_.paths} |
+                Where-Object {$_ -match '^\\Device\\HarddiskVolume\d+$'} | Sort-Object -Unique)
+            $observations=@()
+            $warning=''
+            try {
+                if($trace) {
+                    $decoded=ConvertFrom-Json -InputObject $request
+                    foreach ($hint in $decoded) {
+                        $nt=[string]$hint.path
+                        if($nt.Length -gt 2 -and $nt[1] -eq ':' ){
+                            $alias=[UsbAuditNative]::NtName($nt.Substring(0,2))
+                            if(!$alias){continue}
+                            $nt=$alias+$nt.Substring(2)
+                        }
+                        $trace.Audit($nt,[Convert]::ToInt32($hint.processId,16),[DateTimeOffset]::Parse($hint.time).UtcTicks,
+                            [Convert]::ToInt32($hint.accessMask,16),[long]$hint.recordId)
+                    }
+                    $observations=@(
+                        foreach ($o in $trace.DrainShell()) {
+                            [pscustomobject]@{kind='shell';operation=$o.Operation;from=$o.SourceNt;to=$o.DestinationNt
+                                time=[datetime]::new($o.Ticks,[DateTimeKind]::Utc).ToString('o');pid=$o.ProcessId}
+                        }
+                        foreach ($o in $trace.Drain()) {
+                            [pscustomobject]@{kind='pair';operation='';from=$o.SourceNt;to=$o.DestinationNt
+                                time=[datetime]::new($o.WriteTicks,[DateTimeKind]::Utc).ToString('o')
+                                securityReadId=$o.SecurityReadId;securityWriteId=$o.SecurityWriteId;kernelWrite=$o.HasKernelWrite;readTime=[datetime]::new($o.ReadTicks,[DateTimeKind]::Utc).ToString('o');pid=$o.ProcessId}
+                        }
+                    )
+                    if ($trace.TakeLoss() -or $trace.TakeShellLoss()) { $warning='ETW reported lost file events.' }
+                }
+                if ($usb.Count) {
+                    if ([datetime]::UtcNow -ge $nextFixed) {
+                        $fixed=Get-LocalTransferRoots
+                        $nextFixed=[datetime]::UtcNow.AddSeconds(30)
+                    }
+                    $roots=[string[]]@($fixed.Keys | Where-Object {$_ -match '^\\Device\\HarddiskVolume\d+$' -and $_ -notin $usb})
+                    if ($roots.Count) {
+                        if (!$trace) {
+                            if (!('UsbRustObserver' -as [type])) {
+                                Add-Type -Path @((Join-Path $PSScriptRoot 'KernelFileTrace.cs'),(Join-Path $PSScriptRoot 'KernelTransferMatcher.cs'),(Join-Path $PSScriptRoot 'TraceObserver.cs'))
+                            }
+                            $trace=[UsbRustObserver]::new($usb,$roots,$PID)
+                        } else { $trace.UpdateRoots($usb,$roots) }
+                        if (!$trace.IsRunning) {throw 'ETW reader stopped.'}
+                        if ($trace.ShellStatus) { $warning=$trace.ShellStatus }
+                    }
+                } elseif ($trace) { $trace.Dispose();$trace=$null }
+            } catch {
+                if ($trace) { $trace.Dispose();$trace=$null }
+                $warning=$_.Exception.GetBaseException().Message
+            }
+            $message=if($warning -and $warning -ne $lastWarning){$warning}else{''}
+            $lastWarning=$warning
+            if($trace -and [datetime]::UtcNow -ge $nextCounters){$nextCounters=[datetime]::UtcNow.AddSeconds(30);[IO.File]::WriteAllText((Join-Path $PSScriptRoot 'trace-counters.txt'),$trace.Counters())}
+            $frame=@{devices=$devices;trace=$observations;fixed=$fixed;warning=$message}
+        } catch { $frame=@{error=$_.Exception.GetBaseException().Message} }
+        [Console]::WriteLine((ConvertTo-Json -InputObject $frame -Depth 8 -Compress))
+    }
+} finally { if($trace){$trace.Dispose()} }

@@ -1,0 +1,6 @@
+ETW matcher: 13 source-path, ambiguity, timing, saturation, loss and identity cases passed.
+Named audited writes: overwrite, delayed delivery, read history, provenance, gaps, duplicates and ambiguity passed.
+Security reset preserved pending kernel evidence and removed stale audit references.
+Long writes: delayed Security evidence merged, ambiguous sources suppressed before and after drain.
+Unrelated read pressure preserved the pending transfer and stayed quiet.
+Capacity warning emitted only when USB write evidence was affected.

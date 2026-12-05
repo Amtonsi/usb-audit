@@ -1,0 +1,1 @@
+Passed real collector loop in Windows PowerShell: abrupt removal, time interval, delayed file binding, reconnect, debounce, WMI removal/reinsert, failed inventory, observation gap and checkpoint restart.

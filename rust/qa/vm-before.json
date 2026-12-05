@@ -1,0 +1,16 @@
+﻿{
+    "windows":  "Майкрософт Windows 10 для образовательных учреждений",
+    "build":  "19045",
+    "boot":  "2026-12-05T13:04:50.5000000Z",
+    "admin":  true,
+    "securityReadable":  true,
+    "service":  null,
+    "startMode":  null,
+    "account":  null,
+    "interactiveUser":  null,
+    "reportExists":  false,
+    "reportUtc":  {
+
+                  },
+    "usbCount":  0
+}

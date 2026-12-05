@@ -1,0 +1,799 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Журнал USB</title>
+<style>
+:root{color-scheme:light;--ink:#172f41;--sub:#456172;--line:#cfdbdf;--teal:#006451;--paper:#fff;--wash:#eff4f4;--muted:#627786}
+*{box-sizing:border-box}body{margin:0;background:var(--wash);color:var(--ink);font:15px/1.5 Inter,"Segoe UI",Arial,sans-serif}main{max-width:1510px;margin:auto;padding:32px clamp(14px,4vw,66px) 56px}h1,h2,p{margin:0}h1{font-size:clamp(30px,3.5vw,46px);line-height:1.14;letter-spacing:-.045em}h2{font-size:20px;line-height:1.3;letter-spacing:-.02em}.mast{display:flex;justify-content:space-between;align-items:end;gap:16px;margin:6px 0 22px}.sub{color:var(--sub);font-size:13px;margin-top:7px}.demo{font-size:13px;font-weight:650;color:#794500;background:#fff0c7;display:inline-block;border-radius:4px;padding:4px 9px;margin-bottom:10px}.metrics{display:grid;grid-template-columns:repeat(3,1fr);background:#153c45;color:white;border-radius:10px;margin:0 0 18px;padding:17px 0}.metric{padding:0 clamp(13px,2.5vw,32px);border-right:1px solid #48666e}.metric:last-child{border:0}.metric span{display:block;color:#d0e6e8;font-size:13px}.metric strong{display:block;font-size:28px;font-variant-numeric:tabular-nums;line-height:1.24}.box{background:var(--paper);border:1px solid var(--line);border-radius:10px;margin:12px 0;overflow:hidden}.boxhead{padding:16px 19px 12px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.panel{padding:14px 19px}.tools{display:flex;flex-wrap:wrap;align-items:end;gap:10px}.tools .wide{min-width:230px;flex:2}.tools .period{min-width:130px}.tools label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--sub);font-weight:600}.tools input,button{font:inherit}.tools input{background:#fff;border:1px solid #aabdc2;color:var(--ink);border-radius:6px;padding:7px 9px;line-height:1.4;min-width:0;max-width:100%}.tools input:focus-visible,button:focus-visible,summary:focus-visible{outline:3px solid #467bd0;outline-offset:2px}button{cursor:pointer}.btn{border:1px solid #b5c8cc;color:#234753;background:#fff;border-radius:6px;padding:7px 12px;font-size:14px;white-space:nowrap}.btn.strong{background:var(--teal);color:white;border-color:var(--teal);font-weight:600}.btn:hover{filter:brightness(.96)}button:disabled{opacity:.45;cursor:default}.scroller{overflow-x:auto}table{width:100%;border-collapse:collapse;table-layout:fixed}thead{background:#f3f6f6}th{font-size:12px;color:var(--sub);font-weight:650;text-align:left;padding:8px 12px;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}td{padding:10px 12px;border-bottom:1px solid #e4eaed;vertical-align:top;overflow-wrap:anywhere}th:first-child,td:first-child{padding-left:19px}th:last-child,td:last-child{padding-right:19px}tbody tr:last-child td{border-bottom:0}.selectable:hover{background:#f6faf9}.selectable{cursor:pointer}.selected,.selected:hover{background:#eaf5f1}.selected td:first-child{box-shadow:inset 3px 0 0 #00785f}.rowbutton{color:#074f57;background:none;border:0;text-align:left;font:inherit;font-weight:650;padding:0;overflow-wrap:anywhere;max-width:100%}.rowbutton:hover{text-decoration:underline}.mono{font:13px/1.5 Consolas,"Courier New",monospace;overflow-wrap:anywhere}.small{font-size:12px;color:var(--sub)}.muted{color:var(--sub)}.status{font-size:12px;font-weight:650;display:inline-block;border-radius:4px;padding:2px 7px;line-height:1.45}.opened{background:#d9eee6;color:#085642}.closed{background:#eaf0f3;color:#385260}.unknown{background:#fff0cf;color:#784b00}.empty{padding:18px 19px;color:var(--sub)}.pages{margin:0;padding:8px 19px;display:flex;justify-content:flex-end;gap:10px;align-items:center;border-top:1px solid var(--line);font-size:13px;color:var(--sub)}.pages .btn{padding:3px 9px}.identity{background:#f3f7f7;display:flex;gap:16px;flex-wrap:wrap;margin:0 19px 14px;padding:9px 12px;border-radius:5px}.identity p{min-width:150px;max-width:100%}.identity b{display:block;color:var(--sub);font-size:12px}.identity span{display:block}.caption{font-size:13px;color:var(--sub)}summary{cursor:pointer;font-weight:600;padding:13px 19px}details ul{margin:0;padding:3px 22px 13px 38px}li{overflow-wrap:anywhere;margin-bottom:6px}.notice{border-color:#d9c89e;background:#fffaf0}#alarm .small{margin-left:6px}.tools .btn{align-self:end}#range-error{color:#9a3029;font-size:13px}footer{font-size:12px;color:var(--muted);margin-top:14px}[hidden]{display:none!important}.device-table{min-width:780px}.history-table{min-width:645px}.file-table{min-width:820px}.time{font-variant-numeric:tabular-nums}
+@media(max-width:720px){main{padding:15px 10px 30px}.mast{align-items:flex-start;flex-wrap:wrap}.metric strong{font-size:22px}.metric span{font-size:12px}.panel,.boxhead{padding:12px}.tools .wide{flex-basis:100%;min-width:0}.tools .period{flex:1;min-width:115px}.identity{margin:0 12px 12px}.scroller{scrollbar-color:#9db4b8 #f5f6f7}.boxhead .sub{margin-top:0}}
+.tools select{font:inherit;font-weight:400;color:var(--ink);background:white;border:1px solid #aabdc2;border-radius:6px;padding:7px 9px;min-height:36px;max-width:100%}.tools select:focus-visible{outline:3px solid #467bd0;outline-offset:2px}
+.archives-table{min-width:820px}.transfers-table{min-width:760px}.section-note{padding:8px 19px 12px}.transfers-table summary{padding:2px 0;font-size:12px}
+.status.denied{background:#fae7e4;color:#852b22}
+</style>
+</head>
+<body>
+<main>
+<header class="mast"><div><span id="demo" class="demo" hidden>Демонстрационные данные</span><h1>Журнал USB</h1><p class="sub" id="as-of"></p><p class="sub" id="live-state">Откройте сохранённый HTML-файл в браузере с включённым JavaScript.</p><p class="sub" id="export-state" role="status"></p></div><button class="btn strong" type="button" id="export" disabled>Сохранить копию отчёта</button></header>
+<section class="metrics" aria-label="Всего в открытом отчёте"><div class="metric"><strong id="total-devices">0</strong><span>Носителей</span></div><div class="metric"><strong id="total-sessions">0</strong><span>Подключений</span></div><div class="metric"><strong id="total-files">0</strong><span id="total-files-label">Строк изменений</span></div></section>
+<details id="alarm" class="box notice" hidden><summary>Состояние сбора <span class="small" id="notice-count"></span></summary><ul id="notice-list"></ul><div id="notice-pages"></div></details>
+<section class="box panel" aria-label="Фильтры"><div class="tools"><label>Файловые операции<select id="file-mode"><option value="changes" selected>Изменения файлов</option><option value="all">Все обращения</option></select></label><label class="wide">Поиск<input id="search" type="search" autocomplete="off" placeholder="Идентификатор, серийный номер, файл или учётная запись"></label><label class="period">Дата с<input type="date" id="from"></label><label class="period">Дата по<input type="date" id="to"></label><button type="button" id="reset" class="btn">Сбросить</button></div><p id="range-error" role="alert"></p></section>
+<section class="box" aria-label="Носители"><div class="boxhead"><h2>Носители</h2><p class="caption" id="devices-caption"></p></div>
+<div class="scroller"><table class="device-table" id="devices"><colgroup><col style="width:17%"><col style="width:27%"><col style="width:16%"><col style="width:10%"><col style="width:16%"><col style="width:14%"></colgroup><thead><tr><th>Модель</th><th>Идентификатор СНИ</th><th>Серийный номер</th><th>Сеансов</th><th>Последний сеанс</th><th>Состояние</th></tr></thead><tbody></tbody></table></div><p id="empty-devices" class="empty" hidden></p><div id="device-pages"></div></section>
+<section class="box" id="history" hidden><div class="boxhead"><h2>История подключений</h2><p class="caption" id="history-caption"></p></div>
+<div class="identity"><p><b>Идентификатор СНИ</b><span class="mono" id="device-id"></span></p><p><b>Серийный номер СНИ</b><span class="mono" id="serial"></span></p></div>
+<div class="scroller"><table class="history-table" id="sessions"><colgroup><col style="width:24%"><col style="width:25%"><col style="width:24%"><col style="width:16%"><col style="width:11%"></colgroup><thead><tr><th>Начало наблюдения</th><th>Извлечение</th><th>Состояние сеанса</th><th>Диски</th><th id="session-files-label">Строк изменений</th></tr></thead><tbody></tbody></table></div><div id="session-pages"></div></section>
+<section class="box" id="outgoing" hidden><div class="boxhead"><h2>Перенос файлов</h2><p class="caption" id="transfer-caption"></p></div>
+<div class="scroller"><table class="transfers-table" id="transfers"><colgroup><col style="width:16%"><col style="width:24%"><col style="width:25%"><col style="width:18%"><col style="width:17%"></colgroup><thead><tr><th>Время и направление</th><th>Исходный файл</th><th>Файл назначения</th><th>Основание</th><th>Учётная запись и процесс</th></tr></thead><tbody></tbody></table></div>
+<p id="empty-transfers" class="empty" hidden></p><div id="transfer-pages"></div>
+<p class="caption section-note">Сборщик связывает команды Проводника с наблюдаемой записью или изменением в выбранной локальной папке. Если подтверждения нет, отчёт показывает команду и оба пути.</p>
+<div id="command-results" hidden><div class="boxhead"><h3>Команды Проводника без подтверждения</h3><p class="caption" id="command-caption"></p></div>
+<div class="scroller"><table class="transfers-table" id="shell-commands"><thead><tr><th>Время и направление</th><th>Исходный файл</th><th>Файл назначения</th><th>Команда и результат</th><th>Процесс</th></tr></thead><tbody></tbody></table></div><div id="command-pages"></div></div></section>
+<section class="box" id="operations" hidden><div class="boxhead"><h2>Файловые операции</h2><p class="caption" id="file-caption"></p></div>
+<div class="scroller"><table class="file-table" id="files"><colgroup><col style="width:16%"><col style="width:17%"><col style="width:20%"><col style="width:29%"><col style="width:18%"></colgroup><thead><tr><th>Время</th><th>Учётная запись</th><th>Действие</th><th>Файл на носителе</th><th>Процесс</th></tr></thead><tbody></tbody></table></div><p id="empty-files" class="empty" hidden></p><div id="file-pages"></div></section>
+<section class="box" id="archive-audit"><div class="boxhead"><h2>Действия с архивами</h2><p class="caption" id="archive-caption"></p></div>
+<div class="scroller"><table class="archives-table" id="archives"><colgroup><col style="width:15%"><col style="width:15%"><col style="width:23%"><col style="width:24%"><col style="width:23%"></colgroup><thead><tr><th>Время</th><th>Учётная запись</th><th>Действие и результат</th><th>Архив</th><th>Источник и процесс</th></tr></thead><tbody></tbody></table></div><p id="empty-archives" class="empty" hidden></p><div id="archive-pages"></div>
+<p id="archive-scope-note" class="caption section-note" hidden>Для просмотра действий после закрытия этого архива откройте общий журнал.</p></section>
+<footer>Время отображается в часовом поясе просмотра.</footer>
+<noscript><p>Для просмотра истории требуется включённый JavaScript в браузере.</p></noscript>
+</main>
+<script type="application/octet-stream" class="log-source" data-name="QWN0aXZlL2V2ZW50cy5qc29ubA==">eyJ0eXBlIjoic3RhdHVzIiwidGltZSI6IjIwMjYtMTEtMjJUMDY6MzA6MDAuMDAwMDAwMFoiLCJ1aWQiOiJjMDcyY2NiMi1jMmEwLTRmNjAtODc2Yi1lNjA2ZjY4MzcxYTciLCJtZXNzYWdlIjoi0KHQsdC+0YDRidC40Log0LfQsNC/0YPRidC10L0uINCU0LvRjyDRgNCw0L3QtdC1INC/0L7QtNC60LvRjtGH0ZHQvdC90YvRhSDQvdC+0YHQuNGC0LXQu9C10Lkg0L7RgtC80LXRh9Cw0LXRgtGB0Y8g0LLRgNC10LzRjyDQvtCx0L3QsNGA0YPQttC10L3QuNGPLiJ9CnsidHlwZSI6ImNvbm5lY3QiLCJ0aW1lIjoiMjAyNi0xMS0yMlQwNjozMDowMC4wMDAwMDAwWiIsInVpZCI6ImRiMzg0NzljLWI5OTMtNGNiMS1iNGFjLWMyYzgwMTIyMjM3OSIsInZvbHVtZXMiOlt7ImxldHRlciI6Ikk6IiwicGF0aHMiOlsiSTpcXCIsIlxcRGV2aWNlXFxIYXJkZGlza1ZvbHVtZTg5Il19XSwic2VyaWFsIjoiQi0wMDIiLCJzZXNzaW9uIjoiYTJjZThhMTktMTZjNi00YzE5LTg5Y2QtYzIyNjhkMjQ2ZmRhIiwibW9kZWwiOiJGaXh0dXJlIEIiLCJvYnNlcnZlZE9ubHkiOnRydWUsImRldmljZUlkIjoiVVNCU1RPUlxcUUFcXEIifQp7InR5cGUiOiJjb25uZWN0IiwidGltZSI6IjIwMjYtMTEtMjJUMDY6MzA6MDAuMDAwMDAwMFoiLCJ1aWQiOiI2NDk2OTA5OS05NDYwLTQwYTktYmUzYi01MWM0YzZkNjkyZTMiLCJ2b2x1bWVzIjpbeyJsZXR0ZXIiOiJIOiIsInBhdGhzIjpbIkg6XFwiLCJcXERldmljZVxcSGFyZGRpc2tWb2x1bWU4OCJdfV0sInNlcmlhbCI6bnVsbCwic2Vzc2lvbiI6ImRjYWI0ZWExLTQ4ZjctNDFlZC1iYzRhLWVlMTk1ZDQ2MTBjNSIsIm1vZGVsIjoiRml4dHVyZSBBIiwib2JzZXJ2ZWRPbmx5Ijp0cnVlLCJkZXZpY2VJZCI6IlVTQlNUT1JcXFFBXFxBIn0KeyJ0eXBlIjoic3RhdHVzIiwidGltZSI6IjIwMjYtMTEtMjJUMDY6MzA6MDAuMDAwMDAwMFoiLCJ1aWQiOiI3OTU2NDE3YS1jODBlLTQ4OTYtOTBlZi03ZGQwNzk1MTgzYmQiLCJrZXkiOiJyZWFkeSIsIm1lc3NhZ2UiOiLQodCx0L7RgNGJ0LjQuiDQs9C+0YLQvtCyLiDQntC/0YDQvtGBINGD0YHRgtGA0L7QudGB0YLQsiDQuCDRh9GC0LXQvdC40LUg0LbRg9GA0L3QsNC70LAgwqvQkdC10LfQvtC/0LDRgdC90L7RgdGC0YzCuyDQtNC+0YHRgtGD0L/QvdGLLiJ9CnsidHlwZSI6ImRpc2Nvbm5lY3QiLCJ0aW1lIjoiMjAyNi0xMS0yMlQwNjozMDowOC4wMDAwMDAwWiIsInVpZCI6IjdhOTU3NjAxLTdiMTktNGQwNy1iMTQ5LTc3ZjM4NGQ0NTNiMSIsInZvbHVtZXMiOlt7ImxldHRlciI6Ikg6IiwicGF0aHMiOlsiSDpcXCIsIlxcRGV2aWNlXFxIYXJkZGlza1ZvbHVtZTg4Il19XSwibW9kZWwiOiJGaXh0dXJlIEEiLCJvYnNlcnZlZE9ubHkiOnRydWUsInNlcmlhbCI6bnVsbCwiZW5kU291cmNlIjoiaW52ZW50b3J5IiwibGFzdFNlZW4iOiIyMDI2LTExLTIyVDA2OjMwOjA0LjAwMDAwMDBaIiwiZGV2aWNlSWQiOiJVU0JTVE9SXFxRQVxcQSIsInNlc3Npb24iOiJkY2FiNGVhMS00OGY3LTQxZWQtYmM0YS1lZTE5NWQ0NjEwYzUifQp7InR5cGUiOiJkaXNjb25uZWN0IiwidGltZSI6IjIwMjYtMTEtMjJUMDY6MzA6MTYuMDAwMDAwMFoiLCJ1aWQiOiI4YTQyZTAzNi1lYzJkLTQ5ZDktYTFjNC1jZTliNjM3ZDlhMzgiLCJ2b2x1bWVzIjpbeyJsZXR0ZXIiOiJJOiIsInBhdGhzIjpbIkk6XFwiLCJcXERldmljZVxcSGFyZGRpc2tWb2x1bWU4OSJdfV0sIm1vZGVsIjoiRml4dHVyZSBCIiwib2JzZXJ2ZWRPbmx5Ijp0cnVlLCJzZXJpYWwiOiJCLTAwMiIsImVuZFNvdXJjZSI6ImludmVudG9yeSIsImxhc3RTZWVuIjoiMjAyNi0xMS0yMlQwNjozMDoxMi4wMDAwMDAwWiIsImRldmljZUlkIjoiVVNCU1RPUlxcUUFcXEIiLCJzZXNzaW9uIjoiYTJjZThhMTktMTZjNi00YzE5LTg5Y2QtYzIyNjhkMjQ2ZmRhIn0KeyJ0eXBlIjoiY29ubmVjdCIsInRpbWUiOiIyMDI2LTExLTIyVDA2OjMwOjI0LjAwMDAwMDBaIiwidWlkIjoiODA4NTBlMjYtN2VlZC00MDFiLThmNzMtYmVlYTFkZTQyMDQ5Iiwidm9sdW1lcyI6W3sibGV0dGVyIjoiSDoiLCJwYXRocyI6WyJIOlxcIiwiXFxEZXZpY2VcXEhhcmRkaXNrVm9sdW1lODkiXX1dLCJzZXJpYWwiOiJCLTAwMiIsInNlc3Npb24iOiJhYThjOGJlMy1iNzVjLTQ1NzYtODI4Zi1jZDkwZjM4NWY1ZmUiLCJtb2RlbCI6IkZpeHR1cmUgQiIsIm9ic2VydmVkT25seSI6dHJ1ZSwiZGV2aWNlSWQiOiJVU0JTVE9SXFxRQVxcQiJ9Cg==</script>
+<script type="application/octet-stream" id="report-meta">eyJzY29wZSI6ImFsbCIsImhvc3QiOiJBTVRPTlNJIiwiZGVtbyI6ZmFsc2UsImFyY2hpdmUiOiIiLCJwcm9ibGVtcyI6W10sInRpbWUiOiIyMDI2LTEyLTA1VDEzOjIzOjU0LjAwMTgzOTYrMDA6MDAifQ==</script>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const str = value => value == null ? '' : String(value);
+const norm = value => str(value).toLocaleLowerCase('ru-RU');
+const nf = new Intl.NumberFormat('ru-RU');
+const dt = new Intl.DateTimeFormat('ru-RU',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false});
+function formatTime(ms){return Number.isFinite(ms) ? dt.format(ms) : 'Не зафиксировано'}
+function decode(s){return new TextDecoder().decode(Uint8Array.from(atob(s),c=>c.charCodeAt(0)))}
+const metaNode = $('report-meta');
+const meta = metaNode ? JSON.parse(decode(metaNode.textContent)) : {time:null,problems:['Открыт шаблон. Для просмотра данных запустите формирование отчёта.']};
+const reportTime = Date.parse(meta.time);
+const scopeLabel=meta.scope==='archive'?'Архив '+str(meta.archive):meta.scope==='active'?'Только текущий журнал':'Текущий журнал и архивы';
+$('as-of').textContent = [scopeLabel,meta.demo ? 'Пример АРМ' : meta.host, Number.isFinite(reportTime) ? formatTime(reportTime) : ''].filter(Boolean).join(' · ');
+$('demo').hidden = !meta.demo;
+$('archive-scope-note').hidden=meta.scope!=='archive';
+const notices = (meta.problems || []).map(message=>({time:NaN,message}));
+const sessions = new Map(), seen = new Set(), seenFile = new Set(), archiveEvents=[];
+let totalFiles = 0, totalChanges = 0;
+function getSession(id){
+    if(!sessions.has(id)) sessions.set(id,{key:id,start:null,end:null,unknown:false,items:[],transfers:[],commands:[],model:'',deviceId:'',serial:'',volumes:[],roots:new Set(),volumeTime:-Infinity});
+    return sessions.get(id);
+}
+// Имена томов Windows встречаются с буквами дисков, GUID, в формате NT и в виде папок монтирования.
+function pathKey(path){
+    let value=norm(path).replace(/\//g,'\\').replace(/\\+$/,'');
+    if(value.startsWith('\\??\\') || value.startsWith('\\\\?\\'))value=value.slice(4);
+    return value;
+}
+function isVolumeRoot(key,roots){
+    return !key || roots.has(key) || /^(?:[a-z]:|volume\{[^\\}]+\}|(?:globalroot\\)?\\?device\\harddiskvolume\d+)$/i.test(key);
+}
+function changeAction(record){
+    let write,remove,removeChild;
+    if(record.accessMask!=null && record.accessMask!==''){
+        const raw=str(record.accessMask).trim();
+        if(!/^(?:0x[\da-f]+|\d+)$/i.test(raw))return '';
+        const mask=Number(raw);
+        if(!Number.isSafeInteger(mask) || mask>0xffffffff)return '';
+        write=!!(mask&6);remove=!!(mask&0x10000);removeChild=!!(mask&0x40);
+    }else{
+        // В ранних журналах и демонстрационных данных встречается только текст действия.
+        const labels=norm(record.action).split(',').map(part=>part.trim());
+        write=labels.some(s=>['запись данных','добавление данных','запись данных / создание файла','добавление данных / создание каталога'].includes(s));
+        remove=labels.includes('использование права удаления');
+    }
+    const rights=[];
+    if(write)rights.push('запись данных');
+    if(remove)rights.push('использование права удаления');
+    if(removeChild)rights.push('использование права удаления дочернего объекта');
+    const action=rights.join(' и ');
+    return action.charAt(0).toUpperCase()+action.slice(1);
+}
+const volumeActions=new Map([['created','Создано на носителе'],['changed','Изменено на носителе'],
+    ['deleted','Удалено с носителя'],['renamed','Переименовано или перемещено']]);
+function recyclePath(path){return /(?:^|\\)\$recycle\.bin(?:\\|$)/i.test(path)}
+function technicalPath(path){return recyclePath(path) || /(?:^|\\)system volume information(?:\\|$)/i.test(path)}
+function verifiedCopy(t){return ['matchingContent','observedMatchingContent','kernelMatchingContent'].includes(t.evidence)}
+function kernelCopy(t){return t.evidence==='pairedKernelAccess' || t.evidence==='kernelMatchingContent'}
+function shellTransfer(t){return t.source==='shellFileOperation' && t.evidence==='shellDestinationObserved' &&
+    (t.operation==='copy' || t.operation==='move')}
+function shellCommandName(e){return e.operation==='move'?'Команда «Переместить»':'Команда «Копировать»'}
+function kernelObservation(t){
+    return t.source==='kernelReadSecurityWrite'?'Чтение — ETW, запись — Windows Security 4663':'События чтения и записи ядра Windows (ETW)';
+}
+// Окно каждой группы отсчитывается от первого события. Отдельные записи аудита остаются в items.
+function groupChanges(s){
+    const latest=new Map(), groups=[], notifications=new Map();
+    // Фильтр отчёта использует календарные дни в часовом поясе читателя.
+    // Событие за соседний день должно оставаться доступным при выборе этого дня.
+    const dayEnd=ms=>new Date(ms).setHours(23,59,59,999);
+    // Путь на флешке может использоваться много раз. Привязываем источник только к
+    // указанной сборщиком записи Security или конкретному уведомлению этого сеанса.
+    const copies=new Map();
+    for(const t of s.transfers){
+        if(t.direction!=='toUsb')continue;
+        for(const k of [t.destinationEventUid,t.destinationRecordId!=null && t.logEpoch ?
+            JSON.stringify([t.logEpoch,t.destinationRecordId]) : null]){
+            if(!k)continue;
+            if(!copies.has(k))copies.set(k,[]);
+            copies.get(k).push(t);
+        }
+    }
+    function linkCopies(group,e){
+        for(const k of [e.uid,e.eventKey]){
+            for(const t of copies.get(k)||[]){
+                if(dayEnd(t.time)===group.dayEnd)(group.toUsb??=new Set()).add(t);
+            }
+        }
+    }
+    for(let i=s.items.length-1;i>=0;i--){
+        const e=s.items[i];
+        if(!e.change)continue;
+        const path=pathKey(e.path);
+        if(isVolumeRoot(path,s.roots))continue;
+        if(technicalPath(path) && (!e.oldPath || technicalPath(e.oldPath)))continue;
+        if(e.volumeChange){
+            let list=notifications.get(path);
+            if(!list){list=[];notifications.set(path,list)}
+            const previous=list[list.length-1];
+            // Windows может прислать несколько Changed при одном создании. Удаление
+            // и новое создание того же имени всегда открывают отдельные строки.
+            if(previous && e.time>=previous.first && e.time-previous.first<=2000 && e.time<=previous.dayEnd &&
+                ((e.volumeChange==='changed' && ['created','changed'].includes(previous.volumeChange)) ||
+                (e.volumeChange==='created' && previous.volumeChange==='changed' && e.time===previous.first))){
+                if(e.volumeChange==='created'){previous.volumeChange='created';previous.action=e.action}
+                previous.time=e.time;previous.count++;
+                linkCopies(previous,e);
+            }else{
+                const group={...e,first:e.time,dayEnd:dayEnd(e.time),count:1};
+                linkCopies(group,e);
+                list.push(group);groups.push(group);
+            }
+            continue;
+        }
+        const key=JSON.stringify([path,norm(e.account),norm(e.process)]);
+        const previous=latest.get(key);
+        if(e.account && e.process && previous && previous.action===e.change && e.time-previous.first<=2000 && e.time<=previous.dayEnd){
+            previous.count++;previous.time=e.time;
+            linkCopies(previous,e);
+        }else{
+            const group={time:e.time,first:e.time,dayEnd:dayEnd(e.time),account:e.account,
+                path:e.path,process:e.process,action:e.change,count:1};
+            linkCopies(group,e);
+            groups.push(group);latest.set(key,group);
+        }
+    }
+    // Скрываем повтор строки аудита только при одном подходящем уведомлении
+    // с тем же путём в этом сеансе. Автор остаётся связан с записью Security.
+    const visible=groups.filter(g=>{
+        if(g.volumeChange)return true;
+        const list=notifications.get(pathKey(g.path));
+        if(!list)return true;
+        const matchesWrite=g.action==='Запись данных', matchesDelete=g.action==='Использование права удаления';
+        if(!matchesWrite && !matchesDelete)return true;
+        let low=0, high=list.length;
+        while(low<high){const mid=Math.floor((low+high)/2);if(list[mid].time<g.first-2000)low=mid+1;else high=mid}
+        let match;
+        for(let j=low;j<list.length && list[j].first<=g.time+2000;j++){
+            const n=list[j];
+            if(n.dayEnd!==g.dayEnd)continue;
+            if(matchesWrite ? !['created','changed'].includes(n.volumeChange) : n.volumeChange!=='deleted')continue;
+            if(match)return true;
+            match=n;
+        }
+        if(!match)return true;
+        (match.accesses??=[]).push(g);match.count+=g.count;
+        for(const t of g.toUsb||[])(match.toUsb??=new Set()).add(t);
+        return false;
+    });
+    const shown=new Set(), writesByPath=new Map();
+    for(const g of visible){
+        for(const t of g.toUsb||[])shown.add(t);
+        if(g.action!=='Запись данных' && !['created','changed','renamed'].includes(g.volumeChange))continue;
+        const path=pathKey(g.path);
+        if(!writesByPath.has(path))writesByPath.set(path,[]);
+        writesByPath.get(path).push(g);
+    }
+    // У ETW отдельная нумерация. Объединить две строки отображения можно при
+    // взаимно однозначном совпадении полного пути и времени в этом сеансе.
+    const candidates=new Map();
+    for(const t of s.transfers){
+        if((!kernelCopy(t) && !shellTransfer(t)) || t.direction!=='toUsb' || t.destinationEventUid || t.destinationRecordId!=null)continue;
+        const nearby=new Set();
+        const transferDay=dayEnd(t.time);
+        for(const k of new Set([pathKey(t.usbNtPath),pathKey(t.destination)])){
+            const rows=writesByPath.get(k)||[];
+            let lo=0,hi=rows.length;
+            while(lo<hi){const mid=Math.floor((lo+hi)/2);if(rows[mid].first<t.time-4000)lo=mid+1;else hi=mid}
+            for(let i=lo;i<rows.length && rows[i].first<=t.time+2000;i++){
+                if(rows[i].time>=t.time-2000 && rows[i].dayEnd===transferDay)nearby.add(rows[i]);
+            }
+        }
+        if(nearby.size===1){
+            const row=nearby.values().next().value;
+            candidates.set(row,candidates.has(row)?null:t);
+        }
+    }
+    for(const [g,t] of candidates){
+        if(!t || g.toUsb)continue;
+        g.toUsb=new Set([t]);shown.add(t);
+    }
+    // ETW может установить оба пути и без события Security или уведомления каталога.
+    // Также часть исходных событий может попасть в соседний архив.
+    for(const t of s.transfers){
+        if(t.direction==='toUsb' && !shown.has(t))
+            visible.push({time:t.time,path:t.destination,account:t.evidence==='observedMatchingContent'?'':t.account,
+                process:t.evidence==='observedMatchingContent'?'':t.process,toUsb:new Set([t])});
+    }
+    return visible.sort((a,b)=>b.time-a.time);
+}
+// Группируем записи по идентификатору носителя и отдельным сеансам его подключения.
+function addRecord(record){
+    if(!record || typeof record!=='object') return false;
+    const ms = Date.parse(record.time), type = record.type;
+    if(!Number.isFinite(ms) || !['status','connect','disconnect','end_unknown','file','transfer','archiveAudit','shellCommand','deviceDenied'].includes(type)) return false;
+    if(type!=='status' && type!=='archiveAudit' && (typeof record.session!=='string' || !record.session)) return false;
+    if(type==='shellCommand' && (record.evidence!=='shellOutcomeUnknown' ||
+        !['copy','move'].includes(record.operation) || !['toUsb','fromUsb'].includes(record.direction) ||
+        typeof record.sourcePath!=='string' || !record.sourcePath || typeof record.destination!=='string' || !record.destination))return false;
+    if(type==='deviceDenied'){
+        if(typeof record.deviceId!=='string' || !record.deviceId || !record.basis || !record.evidenceKey)return false;
+        const key=JSON.stringify([type,record.evidenceKey]);
+        if(seenFile.has(key))return true;
+        seenFile.add(key);
+    }
+    if(record.uid){if(seen.has(record.uid)) return true; seen.add(record.uid)}
+    if(type==='transfer' && record.logEpoch!=null && record.sourceRecordId!=null && record.destinationRecordId!=null){
+        const key=JSON.stringify([type,record.direction || 'fromUsb',record.logEpoch,record.sourceRecordId,record.destinationRecordId]);
+        if(seenFile.has(key))return true;
+        seenFile.add(key);
+    }
+    if((type==='file' || type==='archiveAudit') && record.recordId!=null && record.logEpoch!=null){
+        const key = JSON.stringify([type,record.logEpoch,record.recordId]);
+        if(seenFile.has(key)) return true;
+        seenFile.add(key);
+    }
+    // Доступ к архивам проверяется даже на АРМ без подключённых носителей.
+    if(type==='archiveAudit'){
+        archiveEvents.push({...record,time:ms});
+        return true;
+    }
+    if(type==='status' && (record.kind!=='volumes' || !record.session)){
+        notices.push({time:ms,message:str(record.message) || 'Служебное событие'}); return true;
+    }
+    const s = getSession(record.session);
+    for(const k of ['deviceId','serial','model','vid','pid']) if(record[k]) s[k]=str(record[k]);
+    if(Array.isArray(record.volumes)){
+        for(const volume of record.volumes){
+            if(volume?.letter)s.roots.add(pathKey(volume.letter));
+            if(Array.isArray(volume?.paths))for(const path of volume.paths)s.roots.add(pathKey(path));
+        }
+        if(ms>=s.volumeTime){s.volumes=record.volumes;s.volumeTime=ms}
+    }
+    if(type==='deviceDenied'){
+        (s.denials ??= []).push({time:ms,basis:[record.basis,record.serialSource].filter(Boolean).join(' · ')});
+        if(record.standalone){
+            s.denialOnly=true;
+            const arrival=Date.parse(record.arrival);
+            s.pnpArrival=Number.isFinite(arrival) && arrival<=ms;
+            s.start=s.pnpArrival?arrival:ms;
+            s.denialTime=ms;
+        }
+    } else if(type==='connect'){
+        if(s.start===null || ms<s.start){s.start=ms;s.observed=!!record.observedOnly}
+    } else if(type==='disconnect' || type==='end_unknown'){
+        if(s.end===null || ms>s.end || (ms===s.end && type==='disconnect')){
+            s.end=ms;s.unknown=type==='end_unknown';
+            s.endSource=str(record.endSource);
+            s.lastSeen=Date.parse(record.lastSeen);
+        }
+    } else if(type==='shellCommand'){
+        // Известны пути из команды Windows. Результат не входит в статистику переносов и изменений.
+        s.commands.push({...record,time:ms});
+    } else if(type==='transfer'){
+        if(record.direction==='toUsb' && (typeof record.localPath!=='string' || !record.localPath.includes('\\') ||
+            typeof record.destination!=='string' || !record.destination))return false;
+        s.transfers.push({...record,time:ms});
+    } else if(type==='file'){
+        let volumeChange='',oldPath='',action=str(record.action),change=changeAction(record);
+        if(record.source==='volumeWatcher'){
+            volumeChange=record.change;
+            if(!volumeActions.has(volumeChange))return false;
+            oldPath=str(record.oldPath);
+            action=volumeChange==='renamed' && oldPath && !recyclePath(oldPath) && recyclePath(str(record.path)) ?
+                'Перемещено в корзину' : volumeActions.get(volumeChange);
+            change=action;
+        }
+        const e={time:ms,account:str(record.account),action,path:str(record.path),process:str(record.process),change,volumeChange,oldPath};
+        e.uid=record.uid;e.windowsEvent=record.windowsEvent;
+        if(record.recordId!=null && record.logEpoch)e.eventKey=JSON.stringify([record.logEpoch,record.recordId]);
+        s.items.push(e); totalFiles++;
+    }
+    return true;
+}
+// Каждый встроенный блок содержит строки журнала. Повреждённые записи учитываем в диагностике.
+function readSource(node){
+    const label = decode(node.dataset.name);
+    const data = node.textContent.trim(), decoder = new TextDecoder('utf-8',{fatal:true});
+    const fragments=[];
+    let fragmentLength=0,bad=0,firstBad=0,lineNumber=0;
+    function line(bytes){
+        lineNumber++;
+        try{
+            if(fragmentLength){
+                const joined=new Uint8Array(fragmentLength+bytes.length);
+                let offset=0;
+                for(const fragment of fragments){joined.set(fragment,offset);offset+=fragment.length}
+                joined.set(bytes,offset);
+                bytes=joined;
+            }
+            const raw=decoder.decode(bytes);
+            if(raw.trim() && !addRecord(JSON.parse(raw)))throw Error();
+        }catch{
+            bad++;
+            if(!firstBad)firstBad=lineNumber;
+        }finally{fragments.length=0;fragmentLength=0}
+    }
+    try{
+        // Сначала находим границы строк в байтах. Повреждённый UTF-8 затрагивает только одну запись.
+        for(let i=0;i<data.length;i+=262144){
+            const raw=Uint8Array.from(atob(data.slice(i,i+262144)),c=>c.charCodeAt(0));
+            let start=0;
+            for(let end=raw.indexOf(10);end!==-1;end=raw.indexOf(10,start)){
+                line(raw.subarray(start,end));
+                start=end+1;
+            }
+            if(start<raw.length){
+                const tail=raw.subarray(start);
+                fragments.push(tail);
+                fragmentLength+=tail.length;
+            }
+        }
+        if(fragmentLength)line(new Uint8Array(0));
+    }catch{notices.push({time:NaN,message:label+' — не удалось прочитать часть журнала.'})}
+    if(bad)notices.push({time:NaN,message:label+' — пропущено записей: '+bad+'. Первая проблемная строка: '+firstBad+'.'});
+}
+document.querySelectorAll('.log-source').forEach(readSource);
+// Подтверждение старой записи действительно только для того диска и того сеанса,
+// во время которого Windows зарегистрировала удаление. Архив может содержать неполные сеансы.
+function applyRemovalEvidence(evidence){
+    if(!Array.isArray(evidence) || !evidence.length)return;
+    const intervals=new Map(), candidates=new Map();
+    for(const item of evidence){
+        if(!item)continue;
+        const s=sessions.get(item.session), when=Date.parse(item.time), seen=Date.parse(item.lastSeen);
+        if(!s || !s.unknown || s.endSource || !s.deviceId || norm(item.deviceId)!==norm(s.deviceId)
+            || seen!==s.end || !Number.isFinite(when) || when<seen || when-seen>8000)continue;
+        const id=norm(s.deviceId);
+        if(!intervals.has(id))intervals.set(id,{starts:[],ends:[]});
+        if(candidates.has(s.key) && candidates.get(s.key)!==when)candidates.set(s.key,null);
+        else candidates.set(s.key,when);
+    }
+    for(const s of sessions.values()){
+        const group=intervals.get(norm(s.deviceId));
+        if(group){group.starts.push(s.start??-Infinity);group.ends.push(s.end??Infinity)}
+    }
+    function countThrough(sorted,time){
+        let lo=0,hi=sorted.length;
+        while(lo<hi){const mid=lo+Math.floor((hi-lo)/2);if(sorted[mid]<=time)lo=mid+1;else hi=mid}
+        return lo;
+    }
+    for(const group of intervals.values()){group.starts.sort((a,b)=>a-b);group.ends.sort((a,b)=>a-b)}
+    for(const [key,when] of candidates){
+        if(when===null)continue;
+        const s=sessions.get(key), group=intervals.get(norm(s.deviceId));
+        // Считаем сеансы, пересекающие интервал от последнего наблюдения до события PnP.
+        if(countThrough(group.starts,when)-countThrough(group.ends,s.end-1)!==1)continue;
+        s.lastSeen=s.end;s.end=when;s.unknown=false;s.endSource='kernelPnp';
+    }
+}
+applyRemovalEvidence(meta.removalEvidence);
+const allDevices = new Map();
+function state(s){
+    const lastDenial=s.denials?.[s.denials.length-1];
+    if(lastDenial && (s.denialOnly || (s.end===null && lastDenial.time>=s.lastFileAccess)))return 'denied';
+    if(s.end!==null)return s.unknown?'unknown':'closed';
+    return s.start===null || s.nextStart!=null || meta.scope==='archive'?'unknown':'opened';
+}
+const stateNames={denied:'Доступ к СНИ запрещён',opened:'Открыт',closed:'Извлечён',unknown:'Не определено'};
+for(const s of sessions.values()){
+    s.items.sort((a,b)=>b.time-a.time);
+    // Уведомление об изменении не подтверждает, что доступ к носителю разрешён.
+    s.lastFileAccess=s.items.find(item=>!item.volumeChange)?.time ?? -Infinity;
+    s.transfers.sort((a,b)=>b.time-a.time);
+    s.commands.sort((a,b)=>b.time-a.time);
+    if(s.denials?.length)s.denials.sort((a,b)=>a.time-b.time);
+    s.changes=groupChanges(s);totalChanges+=s.changes.length;
+    s.recent=s.start ?? s.end ?? Math.max(s.items[0]?.time ?? 0,s.transfers[0]?.time ?? 0,s.commands[0]?.time ?? 0,s.denials?.[s.denials.length-1]?.time ?? 0);
+    const deviceKey = s.deviceId ? JSON.stringify([norm(s.deviceId),norm(s.serial)]) : 'session:'+s.key;
+    if(!allDevices.has(deviceKey))allDevices.set(deviceKey,{key:deviceKey,model:s.model,deviceId:s.deviceId,serial:s.serial,vid:s.vid,pid:s.pid,sessions:[]});
+    allDevices.get(deviceKey).sessions.push(s);
+}
+for(const d of allDevices.values()){
+    d.sessions.sort((a,b)=>b.recent-a.recent);
+    // Следующее подключение того же СНИ ограничивает старый сеанс, но не сообщает время извлечения.
+    let start=null,nextStart=null;
+    for(const s of d.sessions){
+        if(s.start===null)continue;
+        if(s.start!==start){nextStart=start;start=s.start}
+        if(s.end===null && nextStart!==null)s.nextStart=nextStart;
+    }
+    d.recent=d.sessions[0].recent;d.state=state(d.sessions[0])==='denied'?'denied':d.sessions.some(s=>state(s)==='opened')?'opened':state(d.sessions[0]);
+}
+notices.sort((a,b)=>(Number.isFinite(b.time)?b.time:Infinity)-(Number.isFinite(a.time)?a.time:Infinity));
+$('total-devices').textContent=nf.format(allDevices.size);$('total-sessions').textContent=nf.format(sessions.size);
+archiveEvents.sort((a,b)=>b.time-a.time);
+const pageSize = {device:15,session:15,file:40,notice:15,archive:20,transfer:20,command:20};
+const page = {device:0,session:0,file:0,notice:0,archive:0,transfer:0,command:0};
+let selectedDevice='',selectedSession='',visible=[],key='',lower=-Infinity,upper=Infinity;
+let pinnedDevice=false,pinnedSession=false;
+let showAll=false;
+function fileRows(s){return showAll?s.items:s.changes}
+function el(tag,text,cls){const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e}
+function cell(tr,value,cls){
+    const node=el('td',null,cls);value instanceof Node ? node.append(value) : node.textContent=str(value);tr.append(node);return node;
+}
+function badge(s){return el('span',stateNames[s],'status '+s)}
+function createRow(body,chosen,title,click){
+    const tr=el('tr',null,'selectable'+(chosen?' selected':''));
+    const pick=el('button',title,'rowbutton');pick.type='button';pick.setAttribute('aria-pressed',String(chosen));
+    tr.addEventListener('click',click);cell(tr,pick);body.append(tr);return tr;
+}
+function buttons(target,group,total,refresh){
+    const box=$(target);box.replaceChildren();
+    const max=Math.ceil(total/pageSize[group]); if(max<2)return;
+    const nav=el('div',null,'pages');
+    for(const [label,offset] of [['Назад',-1],['Далее',1]]){
+        const b=el('button',label,'btn');b.type='button';b.disabled=page[group]+offset<0 || page[group]+offset>=max;
+        b.addEventListener('click',()=>{page[group]+=offset;refresh();});
+        if(offset===1)nav.append(el('span',(page[group]+1)+' из '+max));
+        nav.append(b);
+    }
+    box.append(nav);
+}
+function paged(arr,g){
+    page[g]=Math.min(page[g],Math.max(0,Math.ceil(arr.length/pageSize[g])-1));
+    return arr.slice(page[g]*pageSize[g],(page[g]+1)*pageSize[g]);
+}
+function drawNotices(){
+    $('alarm').hidden=notices.length===0;$('notice-count').textContent=nf.format(notices.length);
+    const list=$('notice-list');list.replaceChildren();
+    for(const n of paged(notices,'notice'))list.append(el('li',(Number.isFinite(n.time)?formatTime(n.time)+' · ':'')+n.message));
+    buttons('notice-pages','notice',notices.length,drawNotices);
+}
+function fileMatches(e){return [e.account,e.path,e.oldPath,e.action,e.process,e.sourcePath,e.destination,e.localPath,e.sha256].some(v=>norm(v).includes(key)) ||
+    (e.toUsb && Array.from(e.toUsb).some(fileMatches)) ||
+    (e.accesses || []).some(a=>[a.account,a.process,a.action].some(v=>norm(v).includes(key)))}
+function drawArchiveAudit(){
+    const matches=archiveEvents.filter(e=>e.time>=lower && e.time<=upper && (!key ||
+        [e.archive,e.path,e.account,e.actorSid,e.action,e.result,e.source,e.process,e.requestId,e.recordId,e.eventId].some(v=>norm(v).includes(key))));
+    const body=$('archives').tBodies[0];body.replaceChildren();
+    for(const e of paged(matches,'archive')){
+        const tr=el('tr');cell(tr,formatTime(e.time),'time');
+        const who=cell(tr,e.account || e.actorSid || '—');
+        if(e.account && e.actorSid)who.title=str(e.actorSid);
+        const action=cell(tr,e.action || '—');
+        action.append(el('div',e.result || 'Результат не зафиксирован','small'));
+        const path=cell(tr,e.path || e.archive || '—','mono');path.title=str(e.path || e.archive);
+        const source=cell(tr,e.source || '—');
+        if(e.eventId)source.append(el('div','Событие Windows '+e.eventId,'small'));
+        if(e.process)source.append(el('div',e.process,'mono'));
+        if(e.requestId)source.title='Запрос '+e.requestId;
+        body.append(tr);
+    }
+    $('archive-caption').textContent=nf.format(matches.length)+' из '+nf.format(archiveEvents.length);
+    $('empty-archives').hidden=matches.length>0;
+    $('empty-archives').textContent=archiveEvents.length?'В заданном периоде и по текущему поиску событий не найдено.':'В выбранных журналах нет записей о действиях с архивами.';
+    buttons('archive-pages','archive',matches.length,drawArchiveAudit);
+}
+function dateBound(value,end){
+    if(!value)return end?Infinity:-Infinity;
+    const parts=value.split('-').map(Number);
+    return new Date(parts[0],parts[1]-1,parts[2]+(end?1:0)).getTime()-(end?1:0);
+}
+// Поиск и временной интервал ограничивают выборку до разбиения таблиц на страницы.
+function filterReport(keepSelection=false){
+    showAll=$('file-mode').value==='all';
+    const countLabel=showAll?'Исходных обращений':'Строк изменений';
+    $('total-files').textContent=nf.format(showAll?totalFiles:totalChanges);
+    $('total-files-label').textContent=countLabel;$('session-files-label').textContent=countLabel;
+    key=norm($('search').value.trim());lower=dateBound($('from').value,false);upper=dateBound($('to').value,true);
+    $('range-error').textContent=lower>upper?'Начальная дата позже конечной. Проверьте период.':'';
+    visible=[];page.device=0;page.session=0;page.file=0;page.archive=0;page.transfer=0;page.command=0;
+    drawArchiveAudit();
+    for(const d of allDevices.values()){
+        const deviceMatch=!key || [d.deviceId,d.serial,d.model].some(v=>norm(v).includes(key));
+        const hits=d.sessions.filter(s=>{
+            const start=s.start ?? Math.min(s.end ?? Infinity,s.items[s.items.length-1]?.time ?? Infinity,s.transfers[s.transfers.length-1]?.time ?? Infinity,s.commands[s.commands.length-1]?.time ?? Infinity,s.denials?.[0]?.time ?? Infinity);
+            const end=s.denialOnly?s.denialTime:s.end ?? (s.nextStart!=null?s.nextStart-1:Number.isFinite(reportTime)?reportTime:Infinity);
+            const matches=e=>e.time>=lower && e.time<=upper && fileMatches(e);
+            return lower<=upper && start<=upper && end>=lower && (deviceMatch || s.denials?.some(e=>e.time>=lower && e.time<=upper && norm(stateNames.denied+' '+e.basis).includes(key)) || fileRows(s).some(matches) || s.transfers.some(matches) || s.commands.some(matches));
+        });
+        if(hits.length)visible.push({device:d,hits,deviceMatch});
+    }
+    visible.sort((a,b)=>Number(b.device.state==='opened')-Number(a.device.state==='opened') || b.hits[0].recent-a.hits[0].recent);
+    const deviceIndex=keepSelection===true?visible.findIndex(v=>v.device.key===selectedDevice):-1;
+    const v=visible[Math.max(0,deviceIndex)];
+    const sessionIndex=keepSelection===true && v?v.hits.findIndex(s=>s.key===selectedSession):-1;
+    page.device=Math.floor(Math.max(0,deviceIndex)/pageSize.device);
+    page.session=Math.floor(Math.max(0,sessionIndex)/pageSize.session);
+    selectedDevice=v?.device.key || '';selectedSession=v?.hits[Math.max(0,sessionIndex)]?.key || '';
+    drawDevices();
+}
+function drawDevices(){
+    const body=$('devices').tBodies[0];body.replaceChildren();
+    const rows=paged(visible,'device');if(!rows.some(v=>v.device.key===selectedDevice)){selectedDevice=rows[0]?.device.key || '';selectedSession='';page.session=0;page.file=0;}
+    for(const v of rows){
+        const d=v.device;
+        const tr=createRow(body,d.key===selectedDevice,d.model||'Модель не указана',()=>{pinnedDevice=true;pinnedSession=false;selectedDevice=d.key;selectedSession='';page.session=0;page.file=0;drawDevices()});
+        cell(tr,d.deviceId||'Не зафиксирован','mono');cell(tr,d.serial||'Не предоставлен устройством','mono');cell(tr,nf.format(v.hits.length));
+        cell(tr,formatTime(v.hits[0].recent),'time');cell(tr,badge(d.state));
+    }
+    $('devices-caption').textContent=nf.format(visible.length)+' из '+nf.format(allDevices.size);
+    $('empty-devices').hidden=!!rows.length;
+    $('empty-devices').textContent=allDevices.size?'По заданным условиям носители не найдены.'+(!showAll && key?' Для поиска по чтению и другим обращениям выберите «Все обращения».':''):'В доступных журналах пока нет записей о подключениях.';
+    buttons('device-pages','device',visible.length,drawDevices);drawSessions();
+}
+function volumes(s){
+    return [...new Set(s.volumes.map(v=>v.letter||(Array.isArray(v.paths)?v.paths.find(x=>/^[a-z]:/i.test(x)):null)).filter(Boolean))].join(', ')||'—';
+}
+// Для выбранного СНИ показываем время подключения, состояние и тома каждого сеанса.
+function drawSessions(){
+    const v=visible.find(x=>x.device.key===selectedDevice);
+    $('history').hidden=!v;$('operations').hidden=!v;$('outgoing').hidden=!v;if(!v)return;
+    $('device-id').textContent=(v.device.deviceId||'Не зафиксирован')+[v.device.vid && 'VID '+v.device.vid,v.device.pid && 'PID '+v.device.pid].filter(Boolean).map(x=>' · '+x).join('');$('serial').textContent=v.device.serial||'Не предоставлен устройством';
+    $('history-caption').textContent=v.device.model || '';
+    const body=$('sessions').tBodies[0];body.replaceChildren();
+    const rows=paged(v.hits,'session');if(!rows.some(s=>s.key===selectedSession)){selectedSession=rows[0]?.key || '';page.file=0}
+    for(const s of rows){
+        const tr=createRow(body,s.key===selectedSession,formatTime(s.start ?? s.denials?.[0]?.time),()=>{pinnedDevice=pinnedSession=true;selectedSession=s.key;page.file=0;drawSessions()});
+        if(s.start===null)tr.firstChild.append(el('div',s.denials?.length?'Время регистрации запрета':'В доступных журналах нет начала сеанса','small'));
+        else if(s.denialOnly)tr.firstChild.append(el('div',s.pnpArrival?'Подключение по данным PnP':'Время регистрации запрета','small'));
+        else if(s.observed)tr.firstChild.append(el('div','Уже обнаружен при сверке','small'));
+        const endCell=cell(tr,s.unknown || s.nextStart!=null?'Не зафиксировано':s.end===null?'—':formatTime(s.end),'time');
+        if(!s.unknown && s.endSource==='inventory'){
+            endCell.append(el('div','Обнаружено при опросе','small'));
+            if(Number.isFinite(s.lastSeen) && s.lastSeen<=s.end)
+                endCell.append(el('div','Последнее присутствие: '+formatTime(s.lastSeen),'small'));
+        }else if(s.endSource==='kernelPnp')endCell.append(el('div','Событие Windows 1010','small'));
+        const st=cell(tr,badge(state(s)));
+        if(s.denials?.length){
+            const details=el('details'), title=state(s)==='denied'?'Основание':stateNames.denied;
+            details.append(el('summary',title+' ('+nf.format(s.denials.length)+')'));
+            for(const e of s.denials)details.append(el('div',formatTime(e.time)+' · '+e.basis,'small'));
+            st.append(details);
+        }
+        if(s.unknown)st.append(el('div','Последнее наблюдение: '+formatTime(s.end),'small'));
+        else if(s.nextStart!=null)st.append(el('div','Зарегистрировано следующее подключение этого носителя','small'));
+        else if(meta.scope==='archive' && s.end===null)st.append(el('div','В выбранном архиве нет конца сеанса','small'));
+        cell(tr,volumes(s),'mono');cell(tr,nf.format(fileRows(s).length));
+    }
+    buttons('session-pages','session',v.hits.length,drawSessions);drawTransfers();drawFiles();
+}
+// Каждая строка связывает два пути. Совпадение событий и совпадение байтов различаются в отчёте.
+let transferSession='';
+function visibleEvent(e,v){return e.time>=lower && e.time<=upper && (v.deviceMatch || fileMatches(e))}
+function showTransferEmpty(s,v){
+    const empty=$('empty-transfers');
+    empty.textContent=s.transfers.length?'В заданном периоде и по текущему поиску переносов не найдено.':
+        'Для этого подключения пока нет сопоставленных исходных файлов и файлов назначения.';
+    if(s.commands.some(e=>visibleEvent(e,v))){
+        empty.textContent='По выбранным условиям переносов с проверенным назначением нет. Команды с известными путями приведены ниже в разделе «Команды Проводника без подтверждения».';
+        return;
+    }
+    const write=s.changes.some(e=>!e.toUsb && (['created','changed'].includes(e.volumeChange) ||
+        norm(e.action).includes('запись данных')) && visibleEvent(e,v));
+    if(write){
+        empty.textContent='В этом подключении зарегистрирована запись или изменение на USB. Исходный путь установить не удалось. Имя файла и время указаны в таблице «Файловые операции».';
+        return;
+    }
+    if(fileRows(s).some(e=>visibleEvent(e,v)))return;
+    // Ищем активность только у выбранного носителя, в пределах периода и текущего поиска.
+    const current=v.hits.indexOf(s);
+    const idx=v.hits.findIndex((candidate,i)=>i>current &&
+        (candidate.transfers.some(e=>visibleEvent(e,v)) || fileRows(candidate).some(e=>visibleEvent(e,v)) || candidate.commands.some(e=>visibleEvent(e,v))));
+    if(idx<0)return;
+    const previous=v.hits[idx], link=el('button','Открыть подключение с операциями от '+formatTime(previous.recent),'btn');
+    link.type='button';
+    link.addEventListener('click',()=>{
+        pinnedDevice=pinnedSession=true;selectedSession=previous.key;page.session=Math.floor(idx/pageSize.session);
+        page.file=0;drawSessions();
+        $('sessions').querySelector('button[aria-pressed="true"]')?.focus();
+    });
+    empty.append(' ',link);
+}
+function drawTransfers(){
+    const s=sessions.get(selectedSession);if(!s)return;
+    if(transferSession!==s.key){page.transfer=0;page.command=0;transferSession=s.key}
+    const v=visible.find(x=>x.device.key===selectedDevice);
+    const hits=s.transfers.filter(e=>visibleEvent(e,v));
+    const body=$('transfers').tBodies[0];body.replaceChildren();
+    for(const e of paged(hits,'transfer')){
+        const toUsb=e.direction==='toUsb';
+        const tr=el('tr'),when=cell(tr,formatTime(e.time),'time');
+        when.append(el('div',toUsb?'Компьютер → USB':'USB → компьютер','small'));
+        cell(tr,(toUsb?e.localPath:e.path)||'—','mono');cell(tr,e.destination || '—','mono');
+        const created=e.evidence==='observedCreation',observed=created || e.evidence==='observedMatchingContent';
+        const identical=verifiedCopy(e),paired=e.evidence==='pairedAccess' || e.evidence==='pairedKernelAccess';
+        const shell=shellTransfer(e);
+        const basis=cell(tr,shell?shellCommandName(e):identical?'Содержимое совпало':paired?'Вероятный перенос':created?'Возможный перенос':'Основание не указано');
+        if(shell){
+            const observation=e.destinationChange==='ChangeTime'?'Время изменения файла назначения по NTFS':'Зарегистрирована запись или изменение в месте назначения';
+            basis.append(el('div','Shell-Core 18905 · '+observation,'small'));
+        }
+        if(created)basis.append(el('div','Появился одноимённый файл','small'));
+        if(identical || created){
+            const change={Created:'Создание файла',Renamed:'Переименование файла',Changed:'Изменение существующего файла'}[e.destinationChange] || '';
+            basis.append(el('div',observed?[toUsb?'Уведомление тома USB':'Уведомление папки назначения',change].filter(Boolean).join(' · '):
+                kernelCopy(e)?kernelObservation(e):'Чтение и запись в журнале Windows','small'));
+        }
+        if(created && Number.isSafeInteger(e.sourceBytes) && Number.isSafeInteger(e.destinationBytes))
+            basis.append(el('div','Размер при проверке '+nf.format(e.sourceBytes)+' → '+nf.format(e.destinationBytes)+' байт','small'));
+        if((identical || shell) && e.sha256){
+            const digest=el('details'),summary=el('summary','SHA-256');
+            digest.append(summary,el('span',e.sha256,'mono'));basis.append(digest);
+        }else if(paired)basis.append(el('div',kernelCopy(e)?kernelObservation(e):'Совпали признаки чтения и записи','small'));
+        const who=cell(tr,e.account || '—');
+        if(e.process)who.append(el('div',e.process,'mono'));
+        if((kernelCopy(e) || shell) && e.processId)who.append(el('div','PID '+e.processId,'small'));
+        if(observed)who.append(el('div',Array.isArray(e.sourceRecordIds) && e.sourceRecordIds.length>1 ?
+            'Несколько процессов или учётных записей читали исходный файл. Автор переноса неизвестен.' :
+            (toUsb?'Только чтение на компьютере.':'Только чтение с носителя.')+' Автор записи неизвестен.','small'));
+        body.append(tr);
+    }
+    $('transfer-caption').textContent=nf.format(hits.length)+' из '+nf.format(s.transfers.length);
+    $('empty-transfers').hidden=hits.length>0;
+    if(!hits.length)showTransferEmpty(s,v);
+    buttons('transfer-pages','transfer',hits.length,drawTransfers);
+    drawShellCommands(s,v);
+}
+function drawShellCommands(s,v){
+    const hits=s.commands.filter(e=>visibleEvent(e,v)),body=$('shell-commands').tBodies[0];
+    body.replaceChildren();$('command-results').hidden=!hits.length;
+    for(const e of paged(hits,'command')){
+        const tr=el('tr'),when=cell(tr,formatTime(e.time),'time');
+        when.append(el('div',e.direction==='toUsb'?'Компьютер → USB':'USB → компьютер','small'));
+        cell(tr,e.sourcePath,'mono');cell(tr,e.destination,'mono');
+        const result=cell(tr,shellCommandName(e));result.append(el('div','Результат не подтверждён','small'));
+        const process=cell(tr,e.process || (e.processId?'':'—'),'mono');
+        if(e.processId)process.append(el('div','PID '+e.processId,'small'));
+        body.append(tr);
+    }
+    $('command-caption').textContent=nf.format(hits.length)+' из '+nf.format(s.commands.length);
+    buttons('command-pages','command',hits.length,()=>drawShellCommands(s,v));
+}
+function drawFiles(){
+    const s=sessions.get(selectedSession);if(!s)return;
+    const v=visible.find(x=>x.device.key===selectedDevice);
+    const entries=fileRows(s);
+    const hits=entries.filter(e=>visibleEvent(e,v));
+    const body=$('files').tBodies[0];body.replaceChildren();
+    for(const e of paged(hits,'file')){
+        const tr=el('tr');cell(tr,formatTime(e.time),'time');cell(tr,e.account||'—');
+        const action=cell(tr,e.toUsb?'':e.action||'—');
+        for(const t of e.toUsb||[]){
+            const local=t.localPath,slash=local.lastIndexOf('\\');
+            const directory=slash===2?local.slice(0,3):local.slice(0,slash);
+            const identical=verifiedCopy(t);
+            const shell=shellTransfer(t);
+            let title=identical?'Копирование на USB из каталога':'Вероятное копирование на USB из каталога';
+            if(shell)title=t.operation==='move'?'Перемещение на USB из каталога':'Копирование на USB из каталога';
+            action.append(el('div',title),el('div',directory,'mono'),el('div',shell?'Команда Windows и изменение файла назначения':
+                identical?'Содержимое совпало по SHA-256':'Совпали события чтения и записи','small'));
+        }
+        if(e.windowsEvent)action.append(el('div',[e.windowsEvent.channel,'Event ID '+e.windowsEvent.eventId,'Record ID '+e.windowsEvent.recordId].join(' · '),'small'));
+        if(e.volumeChange)action.append(el('div','Уведомление файловой системы','small'));
+        if(e.accesses){
+            const details=el('details');details.append(el('summary','Windows Security'));
+            for(const a of e.accesses)details.append(el('div',[formatTime(a.time),a.action,a.account,a.process].filter(Boolean).join(' · '),'small'));
+            action.append(details);
+        }
+        if(e.count>1)action.append(el('div','Обращений: '+nf.format(e.count),'small'));
+        const path=cell(tr,e.toUsb?Array.from(new Set(Array.from(e.toUsb,t=>t.destination))).join('\n'):e.path||'—','mono');
+        if(e.oldPath)path.append(el('div','Прежний путь: '+e.oldPath,'small'));
+        const process=cell(tr,e.process||'—','mono');
+        if(e.toUsb){
+            const ids=new Set(Array.from(e.toUsb,t=>(kernelCopy(t) || shellTransfer(t)) && t.processId).filter(Boolean));
+            for(const id of ids)process.append(el('div','PID '+id,'small'));
+        }
+        body.append(tr);
+    }
+    $('file-caption').textContent=(s.start===null?'Начало сеанса не зафиксировано':'Сеанс от '+formatTime(s.start))+' · Строк: '+nf.format(hits.length)+' из '+nf.format(entries.length)
+        +(showAll?'':' · Исходных обращений в сеансе: '+nf.format(s.items.length));
+    $('empty-files').hidden=!!hits.length;
+    if(!s.items.length)$('empty-files').textContent='За это подключение файловых обращений не зарегистрировано.';
+    else if(!showAll && !s.changes.length)$('empty-files').textContent='Изменений файлов не обнаружено. Чтобы увидеть чтение и служебные обращения, выберите «Все обращения».';
+    else $('empty-files').textContent='В заданном периоде и по текущему поиску строк не найдено.';
+    buttons('file-pages','file',hits.length,drawFiles);
+}
+let filterTimer;
+$('file-mode').addEventListener('change',()=>{clearTimeout(filterTimer);filterReport(true)});
+$('search').addEventListener('input',()=>{clearTimeout(filterTimer);filterTimer=setTimeout(filterReport,160)});
+for(const k of ['from','to'])$(k).addEventListener('change',filterReport);
+$('reset').onclick=()=>{clearTimeout(filterTimer);for(const k of ['search','from','to'])$(k).value='';$('file-mode').value='changes';filterReport()};
+$('export').onclick=()=>{
+    const status=$('export-state');
+    try {
+    const copy=document.documentElement.cloneNode(true);
+    copy.querySelectorAll('link[data-refresh]').forEach(node=>node.remove());
+    const policy=copy.querySelector('meta[http-equiv="Content-Security-Policy"]');
+    if(policy)policy.content=policy.content.replace("style-src 'unsafe-inline' file:;","style-src 'unsafe-inline';");
+    const portableMeta=Object.assign({},meta);delete portableMeta.liveUri;delete portableMeta.generation;
+    const embedded=copy.querySelector('#report-meta');
+    if(embedded){
+        const bytes=new TextEncoder().encode(JSON.stringify(portableMeta));
+        embedded.textContent=btoa(Array.from(bytes,c=>String.fromCharCode(c)).join(''));
+    }
+    copy.querySelector('#live-state').textContent='Откройте сохранённый HTML-файл в браузере с включённым JavaScript.';
+    copy.querySelector('#export-state').textContent='';
+    copy.querySelector('#export').disabled=true;
+    for(const sel of ['table tbody','#notice-list','#device-pages','#session-pages','#file-pages','#notice-pages','#archive-pages','#transfer-pages','#command-pages'])copy.querySelectorAll(sel).forEach(node=>node.replaceChildren());
+    const url=URL.createObjectURL(new Blob(['<!doctype html>\n',copy.outerHTML],{type:'text/html;charset=utf-8'}));
+    const a=el('a');a.href=url;a.download='Журнал USB.html';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
+    status.textContent='Копия передана браузеру. Если загрузка не появилась, используйте «Сохранить копию…» в окне USB-Audit.';
+    } catch {
+        status.textContent='Не удалось начать загрузку. Используйте «Сохранить копию…» в окне USB-Audit.';
+    }
+};
+// Браузер проверяет в своей папке только CSS-метку с номером версии и временем.
+// Экспорт и копия в другой папке сохраняют снимок и не обращаются к исходному компьютеру.
+const live=typeof meta.liveUri==='string' && norm(meta.liveUri)===norm(location.href.split(/[?#]/)[0]) && location.protocol==='file:';
+const saved=live && history.state?.usbAuditView;
+if(saved){
+    for(const k of ['search','from','to','file-mode'])$(k).value=saved.filters[k];
+    selectedDevice=saved.device;selectedSession=saved.session;pinnedDevice=!!saved.device;pinnedSession=!!saved.session;
+    $('alarm').open=!!saved.notices;
+}
+drawNotices();filterReport(!!saved);
+if(saved){
+    for(const k of ['file','transfer','command','archive','notice'])page[k]=saved.pages[k]||0;
+    drawFiles();drawTransfers();drawArchiveAudit();drawNotices();
+}
+$('export').disabled=false;
+if(!live) $('live-state').textContent='Сохранённый снимок';
+else {
+    const unavailable='Автообновление недоступно. Показан последний сформированный отчёт.';
+    $('live-state').textContent='Проверяется автообновление…';
+    let waiting=false;
+    function checkLive(){
+        if(waiting || document.hidden)return;
+        waiting=true;
+        const link=document.createElement('link');link.rel='stylesheet';link.dataset.refresh='1';
+        const timer=setTimeout(()=>finish(false),4000);
+        function finish(loaded){
+            if(!link.parentNode)return;
+            clearTimeout(timer);
+            const props=getComputedStyle(document.documentElement);
+            const generation=loaded?props.getPropertyValue('--usb-generation').trim():'';
+            const seen=loaded?Number(props.getPropertyValue('--usb-heartbeat').trim()):0;
+            const phase=loaded?props.getPropertyValue('--usb-state').trim():'';
+            const collector=loaded?props.getPropertyValue('--usb-collector').trim():'';
+            link.remove();waiting=false;
+            const age=Date.now()/1000-seen;
+            if(!/^\d+$/.test(generation)||!Number.isFinite(age)||age>45||age< -10 || phase!=='ok'){
+                $('live-state').textContent=unavailable;return;
+            }
+            $('live-state').textContent=collector==='current'?'Автообновление включено':
+                collector==='stale'?'Автообновление включено. Сборщик не подтверждает работу.':
+                    'Автообновление включено. Состояние сборщика неизвестно.';
+            if(generation!==meta.generation){
+                const filters={};for(const k of ['search','from','to','file-mode'])filters[k]=$(k).value;
+                history.replaceState({usbAuditView:{filters,device:pinnedDevice?selectedDevice:'',session:pinnedSession?selectedSession:'',notices:$('alarm').open,pages:page}},'');
+                location.reload();
+            }
+        }
+        link.onload=()=>finish(true);link.onerror=()=>finish(false);
+        link.href='./USB-Audit-status.css?t='+Date.now();document.head.append(link);
+    }
+    checkLive();setInterval(checkLive,5000);
+    document.addEventListener('visibilitychange',checkLive);
+}
+</script>
+</body>
+</html>

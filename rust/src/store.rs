@@ -1,0 +1,241 @@
+use anyhow::{bail, Context, Result};
+use redb::{Database, ReadableTable, ReadableTableMetadata, TableDefinition};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::{
+    fs::File,
+    io::{BufRead, BufReader, BufWriter, Write},
+    path::Path,
+};
+
+use crate::model::State;
+
+const STATE: TableDefinition<u8, &str> = TableDefinition::new("state");
+const JOURNAL: TableDefinition<u64, &str> = TableDefinition::new("journal");
+const GROUPS: TableDefinition<u64, &str> = TableDefinition::new("archive_groups");
+const IMPORTS: TableDefinition<&str, u64> = TableDefinition::new("imports");
+
+pub struct Store(Database);
+
+impl Store {
+    pub fn open(path: &Path) -> Result<Self> {
+        let store = Self(Database::create(path)?);
+        let tx = store.0.begin_write()?;
+        tx.open_table(STATE)?;
+        tx.open_table(JOURNAL)?;
+        tx.open_table(GROUPS)?;
+        tx.open_table(IMPORTS)?;
+        tx.commit()?;
+        Ok(store)
+    }
+
+    pub fn load(&self) -> Result<State> {
+        let tx = self.0.begin_read()?;
+        let table = tx.open_table(STATE)?;
+        match table.get(0)? {
+            Some(row) => Ok(serde_json::from_str(row.value())?),
+            None => Ok(State::default()),
+        }
+    }
+
+    pub fn commit(&self, state: &State, rows: &[Value]) -> Result<()> {
+        let tx = self.0.begin_write()?;
+        {
+            let mut journal = tx.open_table(JOURNAL)?;
+            let mut next = journal.last()?.map_or(0, |(key, _)| key.value() + 1);
+            for row in rows {
+                journal.insert(next, serde_json::to_string(row)?.as_str())?;
+                next += 1;
+            }
+            tx.open_table(STATE)?
+                .insert(0, serde_json::to_string(state)?.as_str())?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    // Хеш всего исходного файла делает повторный импорт той же копии идемпотентным.
+    pub fn import(&self, path: &Path) -> Result<(usize, usize, u64)> {
+        let mut reader = BufReader::new(File::open(path)?);
+        let mut digest = Sha256::new();
+        let tx = self.0.begin_write()?;
+        let mut count = 0usize;
+        let mut number = 0;
+        let mut line = Vec::new();
+        let (duplicate, total_before) = {
+            let mut journal = tx.open_table(JOURNAL)?;
+            let first = journal.last()?.map_or(0, |(key, _)| key.value() + 1);
+            let before = journal.len()?;
+            let mut groups = tx.open_table(GROUPS)?;
+            let archive = path
+                .parent()
+                .and_then(Path::file_name)
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.eq_ignore_ascii_case("Archive"));
+            let group = if archive {
+                Some(
+                    path.file_name()
+                        .and_then(|n| n.to_str())
+                        .context("Archive filename")?,
+                )
+            } else {
+                None
+            };
+            while reader.read_until(b'\n', &mut line)? != 0 {
+                digest.update(&line);
+                number += 1;
+                let text = std::str::from_utf8(&line)?
+                    .trim_start_matches('\u{feff}')
+                    .trim();
+                if !text.is_empty() {
+                    let row: Value = serde_json::from_str(text)
+                        .with_context(|| format!("{}: строка {number}", path.display()))?;
+                    if row.get("type").and_then(Value::as_str).is_none() {
+                        bail!(
+                            "{}: строка {number} не является записью USB-Audit",
+                            path.display()
+                        );
+                    }
+                    journal.insert(first + count as u64, text)?;
+                    if let Some(group) = group {
+                        groups.insert(first + count as u64, group)?;
+                    }
+                    count += 1;
+                }
+                line.clear();
+            }
+            let fingerprint = format!("{:x}", digest.finalize());
+            let mut imports = tx.open_table(IMPORTS)?;
+            let duplicate = imports.get(fingerprint.as_str())?.is_some();
+            if !duplicate {
+                imports.insert(fingerprint.as_str(), count as u64)?;
+            }
+            (duplicate, before)
+        };
+        if duplicate {
+            tx.abort()?;
+            Ok((count, 0, total_before))
+        } else {
+            tx.commit()?;
+            Ok((count, count, total_before + count as u64))
+        }
+    }
+
+    pub fn archive(&self, dir: &Path) -> Result<(String, u64)> {
+        std::fs::create_dir_all(dir)?;
+        let name = format!(
+            "usb-{}-{}.jsonl",
+            chrono::Utc::now().format("%Y%m%dT%H%M%SZ"),
+            uuid::Uuid::new_v4().simple()
+        );
+        let final_path = dir.join(&name);
+        let tmp = dir.join(format!("{name}.pending"));
+        let tx = self.0.begin_write()?;
+        let result = (|| -> Result<u64> {
+            let journal = tx.open_table(JOURNAL)?;
+            let mut groups = tx.open_table(GROUPS)?;
+            let mut writer = BufWriter::new(File::create_new(&tmp)?);
+            let mut count = 0;
+            for row in journal.iter()? {
+                let (key, value) = row?;
+                if groups.get(key.value())?.is_some() {
+                    continue;
+                }
+                writeln!(writer, "{}", value.value())?;
+                groups.insert(key.value(), name.as_str())?;
+                count += 1;
+            }
+            if count == 0 {
+                bail!("Активный журнал пуст")
+            }
+            writer.flush()?;
+            writer.get_ref().sync_all()?;
+            Ok(count)
+        })();
+        let count = match result {
+            Ok(n) => n,
+            Err(e) => {
+                let _ = std::fs::remove_file(&tmp);
+                return Err(e);
+            }
+        };
+        // The database is authoritative. A pending file can be published after a crash only if the group committed.
+        tx.commit()?;
+        std::fs::rename(&tmp, &final_path)?;
+        Ok((name, count))
+    }
+    pub fn recover_archives(&self, dir: &Path) -> Result<()> {
+        if !dir.exists() {
+            return Ok(());
+        }
+        let read = self.0.begin_read()?;
+        let groups = read.open_table(GROUPS)?;
+        for entry in std::fs::read_dir(dir)? {
+            let entry = entry?;
+            let file = entry.file_name();
+            let Some(name) = file.to_str().and_then(|f| f.strip_suffix(".jsonl.pending")) else {
+                continue;
+            };
+            if !name.starts_with("usb-") || name.len() != 53 || !name.is_ascii() {
+                continue;
+            }
+            let group = format!("{name}.jsonl");
+            let mut found = false;
+            for row in groups.iter()? {
+                if row?.1.value() == group {
+                    found = true;
+                    break;
+                }
+            }
+            if found {
+                std::fs::rename(entry.path(), dir.join(group))?;
+            } else {
+                std::fs::remove_file(entry.path())?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn stage_reports(&self, dir: &Path) -> Result<()> {
+        let read = self.0.begin_read()?;
+        let table = read.open_table(JOURNAL)?;
+        let groups = read.open_table(GROUPS)?;
+        let mut active = BufWriter::new(File::create_new(dir.join("Active/events.jsonl"))?);
+        let mut current: Option<(String, BufWriter<File>)> = None;
+        for row in table.iter()? {
+            let (k, v) = row?;
+            if let Some(group) = groups.get(k.value())? {
+                let name = group.value();
+                if current.as_ref().map(|(s, _)| s.as_str()) != Some(name) {
+                    if let Some((_, mut f)) = current.take() {
+                        f.flush()?
+                    }
+                    let file = File::options()
+                        .append(true)
+                        .create(true)
+                        .open(dir.join("Archive").join(name))?;
+                    current = Some((name.to_owned(), BufWriter::new(file)));
+                }
+                writeln!(current.as_mut().unwrap().1, "{}", v.value())?;
+            } else {
+                writeln!(active, "{}", v.value())?;
+            }
+        }
+        if let Some((_, mut f)) = current {
+            f.flush()?
+        }
+        active.flush()?;
+        Ok(())
+    }
+
+    pub fn export(&self, path: &Path) -> Result<u64> {
+        let table = self.0.begin_read()?.open_table(JOURNAL)?;
+        let mut writer = BufWriter::new(File::options().write(true).create_new(true).open(path)?);
+        for entry in table.iter()? {
+            let (_, row) = entry?;
+            writeln!(writer, "{}", row.value())?;
+        }
+        writer.flush()?;
+        Ok(table.len()?)
+    }
+}

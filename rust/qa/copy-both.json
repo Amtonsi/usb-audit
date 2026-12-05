@@ -1,0 +1,8 @@
+﻿{
+    "file":  "UsbAuditCopy-7b19fc31a6d846ddbc44f8a78686afc2.bin",
+    "bytes":  1048576,
+    "verifiedRoundTrip":  true,
+    "source":  "C:\\UsbAuditQA\\UsbAuditCopy-7b19fc31a6d846ddbc44f8a78686afc2\\UsbAuditCopy-7b19fc31a6d846ddbc44f8a78686afc2.bin",
+    "usb":  "E:\\UsbAuditCopy-7b19fc31a6d846ddbc44f8a78686afc2.bin",
+    "destination":  "C:\\UsbAuditQA\\UsbAuditCopy-7b19fc31a6d846ddbc44f8a78686afc2\\back\\UsbAuditCopy-7b19fc31a6d846ddbc44f8a78686afc2.bin"
+}

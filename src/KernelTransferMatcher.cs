@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -10,7 +10,7 @@ public sealed class UsbAuditTransferMatcher
     {
         public string SourceNt, DestinationNt;
         public int ProcessId;
-        public long ReadTicks, WriteTicks, SecurityWriteId;
+        public long ReadTicks, WriteTicks, SecurityWriteId, SecurityReadId;
         public bool HasKernelWrite;
     }
     sealed class FileName
@@ -179,6 +179,17 @@ public sealed class UsbAuditTransferMatcher
             if(file==null || !file.Usb) return;
             auditedWrites++;
             Observe(file,pid,ticks,false,recordId);
+        }
+    }
+    // A 4663 read can supplement a kernel destination write when the source read
+    // was cached. Apply the same root, process, time and ambiguity constraints.
+    public void RecordAuditedRead(string path, int pid, long ticks) {
+        if(pid<=4 || pid==ignorePid) return;
+        long now=DateTime.UtcNow.Ticks;
+        lock(gate) {
+            if(ticks<epoch || ticks<quietUntil || now-ticks>AuditLag || ticks>now+TimeSpan.TicksPerSecond*2) return;
+            var file=ResolveName(path);
+            if(file!=null && !file.Usb) Observe(file,pid,ticks,true,0);
         }
     }
     public void ResetAuditedWrites()

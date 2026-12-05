@@ -1,0 +1,168 @@
+[
+  {
+    "at": 0,
+    "devices": [
+      {
+        "deviceId": "USBSTOR\\QA\\A",
+        "model": "Fixture A",
+        "serial": null,
+        "vid": "AAAA",
+        "pid": "0001",
+        "volumes": [
+          {
+            "letter": "H:",
+            "paths": [
+              "H:\\",
+              "\\Device\\HarddiskVolume88"
+            ]
+          }
+        ]
+      },
+      {
+        "deviceId": "USBSTOR\\QA\\B",
+        "model": "Fixture B",
+        "serial": "B-002",
+        "vid": "AAAA",
+        "pid": "0001",
+        "volumes": [
+          {
+            "letter": "I:",
+            "paths": [
+              "I:\\",
+              "\\Device\\HarddiskVolume89"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "at": 4,
+    "devices": [
+      {
+        "deviceId": "USBSTOR\\QA\\A",
+        "model": "Fixture A",
+        "serial": null,
+        "vid": "AAAA",
+        "pid": "0001",
+        "volumes": [
+          {
+            "letter": "H:",
+            "paths": [
+              "H:\\",
+              "\\Device\\HarddiskVolume88"
+            ]
+          }
+        ]
+      },
+      {
+        "deviceId": "USBSTOR\\QA\\B",
+        "model": "Fixture B",
+        "serial": "B-002",
+        "vid": "AAAA",
+        "pid": "0001",
+        "volumes": [
+          {
+            "letter": "I:",
+            "paths": [
+              "I:\\",
+              "\\Device\\HarddiskVolume89"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "at": 8,
+    "devices": [
+      {
+        "deviceId": "USBSTOR\\QA\\B",
+        "model": "Fixture B",
+        "serial": "B-002",
+        "vid": "AAAA",
+        "pid": "0001",
+        "volumes": [
+          {
+            "letter": "I:",
+            "paths": [
+              "I:\\",
+              "\\Device\\HarddiskVolume89"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "at": 12,
+    "devices": [
+      {
+        "deviceId": "USBSTOR\\QA\\B",
+        "model": "Fixture B",
+        "serial": "B-002",
+        "vid": "AAAA",
+        "pid": "0001",
+        "volumes": [
+          {
+            "letter": "I:",
+            "paths": [
+              "I:\\",
+              "\\Device\\HarddiskVolume89"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "at": 16,
+    "devices": []
+  },
+  {
+    "at": 20,
+    "devices": []
+  },
+  {
+    "at": 24,
+    "devices": [
+      {
+        "deviceId": "USBSTOR\\QA\\B",
+        "model": "Fixture B",
+        "serial": "B-002",
+        "vid": "AAAA",
+        "pid": "0001",
+        "volumes": [
+          {
+            "letter": "H:",
+            "paths": [
+              "H:\\",
+              "\\Device\\HarddiskVolume89"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "at": 28,
+    "devices": [
+      {
+        "deviceId": "USBSTOR\\QA\\B",
+        "model": "Fixture B",
+        "serial": "B-002",
+        "vid": "AAAA",
+        "pid": "0001",
+        "volumes": [
+          {
+            "letter": "H:",
+            "paths": [
+              "H:\\",
+              "\\Device\\HarddiskVolume89"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+]

@@ -1,0 +1,18 @@
+﻿{
+    "archiveUnchanged":  true,
+    "records":  [
+                    {
+                        "eventId":  4656,
+                        "recordId":  241498,
+                        "accessMask":  "0x12019f",
+                        "result":  "Отказано в доступе"
+                    },
+                    {
+                        "eventId":  4656,
+                        "recordId":  241499,
+                        "accessMask":  "0x120196",
+                        "result":  "Отказано в доступе"
+                    }
+                ],
+    "attemptsObserved":  2
+}

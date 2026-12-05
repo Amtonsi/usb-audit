@@ -1,0 +1,79 @@
+﻿{
+    "file":  "UsbAuditQA-bbea595422c64e968bb2007d339bd571.txt",
+    "totalRows":  30,
+    "attachedSessions":  1,
+    "pnpIdPresent":  true,
+    "physicalSerialPresent":  true,
+    "vid":  "090C",
+    "pid":  "1000",
+    "actions":  [
+                    {
+                        "action":  null,
+                        "change":  "created",
+                        "accessMask":  null,
+                        "source":  "volumeWatcher",
+                        "recordId":  null,
+                        "account":  null,
+                        "process":  null
+                    },
+                    {
+                        "action":  "Запись данных / создание файла",
+                        "change":  null,
+                        "accessMask":  "0x6",
+                        "source":  null,
+                        "recordId":  239513,
+                        "account":  "DESKTOP-KLPJ0LT\\Admin",
+                        "process":  "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+                    },
+                    {
+                        "action":  "Чтение данных / списка каталога",
+                        "change":  null,
+                        "accessMask":  "0x1",
+                        "source":  null,
+                        "recordId":  239514,
+                        "account":  "DESKTOP-KLPJ0LT\\Admin",
+                        "process":  "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+                    },
+                    {
+                        "action":  "Использование права удаления",
+                        "change":  null,
+                        "accessMask":  "0x10000",
+                        "source":  null,
+                        "recordId":  239515,
+                        "account":  "DESKTOP-KLPJ0LT\\Admin",
+                        "process":  "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+                    },
+                    {
+                        "action":  null,
+                        "change":  "changed",
+                        "accessMask":  null,
+                        "source":  "volumeWatcher",
+                        "recordId":  null,
+                        "account":  null,
+                        "process":  null
+                    },
+                    {
+                        "action":  null,
+                        "change":  "deleted",
+                        "accessMask":  null,
+                        "source":  "volumeWatcher",
+                        "recordId":  null,
+                        "account":  null,
+                        "process":  null
+                    }
+                ],
+    "duplicates":  0,
+    "referencedEvents":  3,
+    "referencesVerified":  true,
+    "gaps":  [
+                 {
+                     "kind":  "inventoryGap",
+                     "message":  "Инвентаризация Windows: "
+                 },
+                 {
+                     "kind":  "logGap",
+                     "message":  "Журнал «Безопасность» недоступен: EvtQuery(Security): Неизвестный интерфейс. (os error 1717)"
+                 }
+             ],
+    "inventoryErrors":  1
+}

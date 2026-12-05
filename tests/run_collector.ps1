@@ -37,6 +37,7 @@ function Get-UsbSnapshot {
         }
         $devices[$device.deviceId]=$device
     }
+    foreach ($item in $f.devices) { $devices[$item.deviceId]=$item }
     return $devices
 }
 function Register-WmiEvent {param($Query,$SourceIdentifier)}

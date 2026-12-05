@@ -1,0 +1,17 @@
+﻿{
+    "marker":  "UsbAuditCopy-7b19fc31a6d846ddbc44f8a78686afc2.bin",
+    "before":  [
+                   244302,
+                   244304,
+                   244305
+               ],
+    "after":  [
+                  244302,
+                  244304,
+                  244305,
+                  244307
+              ],
+    "duplicates":  0,
+    "equal":  false,
+    "exeSHA256":  "088CFF695343D9B396C3FA13EAE3EA5EF1CDC78A284B5659F417944AE29D9288"
+}

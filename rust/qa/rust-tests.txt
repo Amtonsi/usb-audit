@@ -1,0 +1,15 @@
+   Compiling usb-audit v2.0.0-alpha.1 (C:\Users\impal\Documents\GitHub\usb-audit-rust\rust)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 5.04s
+     Running unittests src\main.rs (rust\target\debug\build\usb-audit/ba39114ac180d3b9\out\usb_audit-ba39114ac180d3b9.exe)
+
+running 7 tests
+test qa::file_access_evidence ... ok
+test qa::same_inventory_as_legacy ... ok
+test qa::simultaneous_devices_reused_letter_and_missing_serial ... ok
+test windows::cursor_tests::gap_failure_and_replay ... ok
+test eventlog::tests::reads_a_real_application_event_by_record_number ... ok
+test qa::archive_rotation_preserves_counts_and_scope ... ok
+test qa::persistence_import_and_restart ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.53s
+

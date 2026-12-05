@@ -266,7 +266,7 @@ function addRecord(record){
         notices.push({time:ms,message:str(record.message) || 'Служебное событие'}); return true;
     }
     const s = getSession(record.session);
-    for(const k of ['deviceId','serial','model']) if(record[k]) s[k]=str(record[k]);
+    for(const k of ['deviceId','serial','model','vid','pid']) if(record[k]) s[k]=str(record[k]);
     if(Array.isArray(record.volumes)){
         for(const volume of record.volumes){
             if(volume?.letter)s.roots.add(pathKey(volume.letter));
@@ -309,7 +309,7 @@ function addRecord(record){
             change=action;
         }
         const e={time:ms,account:str(record.account),action,path:str(record.path),process:str(record.process),change,volumeChange,oldPath};
-        e.uid=record.uid;
+        e.uid=record.uid;e.windowsEvent=record.windowsEvent;
         if(record.recordId!=null && record.logEpoch)e.eventKey=JSON.stringify([record.logEpoch,record.recordId]);
         s.items.push(e); totalFiles++;
     }
@@ -410,7 +410,7 @@ for(const s of sessions.values()){
     s.changes=groupChanges(s);totalChanges+=s.changes.length;
     s.recent=s.start ?? s.end ?? Math.max(s.items[0]?.time ?? 0,s.transfers[0]?.time ?? 0,s.commands[0]?.time ?? 0,s.denials?.[s.denials.length-1]?.time ?? 0);
     const deviceKey = s.deviceId ? JSON.stringify([norm(s.deviceId),norm(s.serial)]) : 'session:'+s.key;
-    if(!allDevices.has(deviceKey))allDevices.set(deviceKey,{key:deviceKey,model:s.model,deviceId:s.deviceId,serial:s.serial,sessions:[]});
+    if(!allDevices.has(deviceKey))allDevices.set(deviceKey,{key:deviceKey,model:s.model,deviceId:s.deviceId,serial:s.serial,vid:s.vid,pid:s.pid,sessions:[]});
     allDevices.get(deviceKey).sessions.push(s);
 }
 for(const d of allDevices.values()){
@@ -545,7 +545,7 @@ function volumes(s){
 function drawSessions(){
     const v=visible.find(x=>x.device.key===selectedDevice);
     $('history').hidden=!v;$('operations').hidden=!v;$('outgoing').hidden=!v;if(!v)return;
-    $('device-id').textContent=v.device.deviceId||'Не зафиксирован';$('serial').textContent=v.device.serial||'Не предоставлен устройством';
+    $('device-id').textContent=(v.device.deviceId||'Не зафиксирован')+[v.device.vid && 'VID '+v.device.vid,v.device.pid && 'PID '+v.device.pid].filter(Boolean).map(x=>' · '+x).join('');$('serial').textContent=v.device.serial||'Не предоставлен устройством';
     $('history-caption').textContent=v.device.model || '';
     const body=$('sessions').tBodies[0];body.replaceChildren();
     const rows=paged(v.hits,'session');if(!rows.some(s=>s.key===selectedSession)){selectedSession=rows[0]?.key || '';page.file=0}
@@ -685,6 +685,7 @@ function drawFiles(){
             action.append(el('div',title),el('div',directory,'mono'),el('div',shell?'Команда Windows и изменение файла назначения':
                 identical?'Содержимое совпало по SHA-256':'Совпали события чтения и записи','small'));
         }
+        if(e.windowsEvent)action.append(el('div',[e.windowsEvent.channel,'Event ID '+e.windowsEvent.eventId,'Record ID '+e.windowsEvent.recordId].join(' · '),'small'));
         if(e.volumeChange)action.append(el('div','Уведомление файловой системы','small'));
         if(e.accesses){
             const details=el('details');details.append(el('summary','Windows Security'));

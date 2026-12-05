@@ -1,0 +1,12 @@
+
+{"type":"status","time":"2026-11-22T06:30:00.0000000Z","uid":"c072ccb2-c2a0-4f60-876b-e606f68371a7","message":"Сборщик запущен. Для ранее подключённых носителей отмечается время обнаружения."}
+
+{"type":"connect","time":"2026-11-22T06:30:00.0000000Z","uid":"db38479c-b993-4cb1-b4ac-c2c801222379","volumes":[{"letter":"I:","paths":["I:\\","\\Device\\HarddiskVolume89"]}],"serial":"B-002","session":"a2ce8a19-16c6-4c19-89cd-c2268d246fda","model":"Fixture B","observedOnly":true,"deviceId":"USBSTOR\\QA\\B"}
+{"type":"connect","time":"2026-11-22T06:30:00.0000000Z","uid":"64969099-9460-40a9-be3b-51c4c6d692e3","volumes":[{"letter":"H:","paths":["H:\\","\\Device\\HarddiskVolume88"]}],"serial":null,"session":"dcab4ea1-48f7-41ed-bc4a-ee195d4610c5","model":"Fixture A","observedOnly":true,"deviceId":"USBSTOR\\QA\\A"}
+{"type":"status","time":"2026-11-22T06:30:00.0000000Z","uid":"7956417a-c80e-4896-90ef-7dd0795183bd","key":"ready","message":"Сборщик готов. Опрос устройств и чтение журнала «Безопасность» доступны."}
+
+{"type":"disconnect","time":"2026-11-22T06:30:08.0000000Z","uid":"7a957601-7b19-4d07-b149-77f384d453b1","volumes":[{"letter":"H:","paths":["H:\\","\\Device\\HarddiskVolume88"]}],"model":"Fixture A","observedOnly":true,"serial":null,"endSource":"inventory","lastSeen":"2026-11-22T06:30:04.0000000Z","deviceId":"USBSTOR\\QA\\A","session":"dcab4ea1-48f7-41ed-bc4a-ee195d4610c5"}
+
+{"type":"disconnect","time":"2026-11-22T06:30:16.0000000Z","uid":"8a42e036-ec2d-49d9-a1c4-ce9b637d9a38","volumes":[{"letter":"I:","paths":["I:\\","\\Device\\HarddiskVolume89"]}],"model":"Fixture B","observedOnly":true,"serial":"B-002","endSource":"inventory","lastSeen":"2026-11-22T06:30:12.0000000Z","deviceId":"USBSTOR\\QA\\B","session":"a2ce8a19-16c6-4c19-89cd-c2268d246fda"}
+
+{"type":"connect","time":"2026-11-22T06:30:24.0000000Z","uid":"80850e26-7eed-401b-8f73-beea1de42049","volumes":[{"letter":"H:","paths":["H:\\","\\Device\\HarddiskVolume89"]}],"serial":"B-002","session":"aa8c8be3-b75c-4576-828f-cd90f385f5fe","model":"Fixture B","observedOnly":true,"deviceId":"USBSTOR\\QA\\B"}

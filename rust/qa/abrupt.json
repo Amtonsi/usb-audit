@@ -1,0 +1,18 @@
+{
+  "legacy": [
+    {
+      "type": "disconnect",
+      "time": "2026-12-05T13:26:51.1123321Z",
+      "lastSeen": "2026-12-05T13:26:49.7474812Z",
+      "endSource": "volumeEvent"
+    }
+  ],
+  "rust": [
+    {
+      "type": "disconnect",
+      "time": "2026-12-05T13:26:54.125736900Z",
+      "lastSeen": "2026-12-05T13:26:49.851069600Z",
+      "endSource": "inventory"
+    }
+  ]
+}
