@@ -122,8 +122,8 @@ class Setup {
     }
 
     // Elevated maintenance leaves the interactive user's Desktop shortcut in their own profile.
-    static System.Threading.Tasks.Task<bool> RunElevated(bool deleting,string path,string account,string manager) {
-        return RunElevatedCommand(deleting ? "--remove-service" : "--install-service "+Quote(path)+" "+Quote(account)+" "+Quote(manager));
+    static System.Threading.Tasks.Task<bool> RunElevated(bool deleting,string path,string account,string manager,bool windowsAudit) {
+        return RunElevatedCommand(deleting ? "--remove-service" : "--install-service "+Quote(path)+" "+Quote(account)+" "+Quote(manager)+(windowsAudit?" audit-on":" audit-off"));
     }
 
     static async System.Threading.Tasks.Task<bool> RunElevatedCommand(string arguments) {
@@ -134,7 +134,7 @@ class Setup {
         }
     }
 
-    static void ManageService(bool deleting,string path,string account,string manager,string archive=null) {
+    static void ManageService(bool deleting,string path,string account,string manager,string archive=null,bool windowsAudit=false) {
         if (!new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))
             throw new InvalidOperationException("Для управления службой требуются права администратора.");
         string dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"UsbAudit-Setup-"+Guid.NewGuid().ToString("N"));
@@ -152,6 +152,7 @@ class Setup {
                 command+=" -Action Install -Binary "+Quote(Path.Combine(dir,"usb-audit.exe"))+" -InstallDir "+Quote(path);
                 command+=" -ManagerAccount "+Quote(manager);
                 if(account.Length>0) command+=" -ReportReader "+Quote(account);
+                if(windowsAudit)command+=" -ConfigureWindowsAudit";
             }
             var info=new ProcessStartInfo(ps,command){
                 UseShellExecute=false,CreateNoWindow=true,RedirectStandardError=true,
@@ -215,7 +216,8 @@ class Setup {
             try {
                 if(args.Length==1 && args[0]=="--remove-service") ManageService(true,"","","");
                 else if(args.Length==1 && args[0]=="--manage-archives") {Application.EnableVisualStyles();ManageArchives();}
-                else if(args.Length==4 && args[0]=="--install-service") ManageService(false,args[1],args[2],args[3]);
+                else if(args.Length==5 && args[0]=="--install-service" && (args[4]=="audit-on" || args[4]=="audit-off"))
+                    ManageService(false,args[1],args[2],args[3],windowsAudit:args[4]=="audit-on");
                 else throw new ArgumentException("Неизвестная команда установщика.");
                 return 0;
             } catch(Exception error) {
@@ -224,7 +226,7 @@ class Setup {
             }
         }
         Application.EnableVisualStyles();
-        var f=new Form { Text="USB-Audit — установка", ClientSize=new Size(540,440),StartPosition=FormStartPosition.CenterScreen,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false };
+        var f=new Form { Text="USB-Audit — установка", ClientSize=new Size(540,474),StartPosition=FormStartPosition.CenterScreen,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false };
         f.Font=new Font("Segoe UI",10);
         var title=new Label {Text="USB-Audit для локального АРМ",Left=22,Top=20,Width=490,Height=32,Font=new Font("Segoe UI",16)};
         string currentAccount=WindowsIdentity.GetCurrent().Name;
@@ -237,19 +239,20 @@ class Setup {
         var reader=new TextBox {Left=22,Top=167,Width=382,Text=Environment.UserDomainName+"\\"+Environment.UserName};
         var chooseReader=new Button {Left=412,Top=164,Width=100,Height=28,Text="Выбрать…",AccessibleName="Выбрать читателя"};
         chooseReader.Click+=(sender,eventArgs)=>reader.Text=ChooseAccount(f,reader.Text,"Выберите пользователя или группу для чтения журнала.");
-        var state=new Label {Left=22,Top=320,Width=490,Height=52,Text="Для установки и удаления потребуются права администратора Windows."};
-        var install=new Button {Left=205,Top=380,Width=145,Height=32,Text="Установить"};
-        var remove=new Button {Left=357,Top=380,Width=155,Height=32,Text="Удалить ПО"};
+        var state=new Label {Left=22,Top=354,Width=490,Height=52,Text="Для установки и удаления потребуются права администратора Windows."};
+        var install=new Button {Left=205,Top=414,Width=145,Height=32,Text="Установить"};
+        var remove=new Button {Left=357,Top=414,Width=155,Height=32,Text="Удалить ПО"};
         f.Controls.AddRange(new Control[]{title,label,reader,chooseReader,state,install,remove});
         string programFiles=Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
         var location=new TextBox{Left=22,Top=241,Width=395,AccessibleName="Папка установки",Text=Path.Combine(programFiles,"USB-Audit-Rust")};
         var browse=new Button{Left=423,Top=239,Width=90,Text="Обзор…"};
         browse.Click+=(s,e)=>{using(var picker=new FolderBrowserDialog{Description="Папка программы внутри Program Files",SelectedPath=programFiles})if(picker.ShowDialog(f)==DialogResult.OK)location.Text=picker.SelectedPath;};
         var desktop=new CheckBox{Left=22,Top=279,Width=470,Text="Создать ярлык журнала на моём рабочем столе",Checked=true};
-        f.Controls.AddRange(new Control[]{new Label{Left=22,Top=213,Width=490,Text="Папка установки"},location,browse,desktop});
-        var help=new Button{Left=22,Top=380,Width=157,Height=32,Text="Руководство"};
+        var windowsAudit=new CheckBox{Left=22,Top=309,Width=470,Text="Настроить аудит Windows для USB-Audit",Checked=true};
+        f.Controls.AddRange(new Control[]{new Label{Left=22,Top=213,Width=490,Text="Папка установки"},location,browse,desktop,windowsAudit});
+        var help=new Button{Left=22,Top=414,Width=157,Height=32,Text="Руководство"};
         help.Click+=(sender,eventArgs)=>ShowGuide(f);
-        var archives=new Button{Left=188,Top=380,Width=162,Height=32,Text="Удалить архив…"};
+        var archives=new Button{Left=188,Top=414,Width=162,Height=32,Text="Удалить архив…"};
         archives.Click+=async (sender,eventArgs)=>{
             archives.Enabled=install.Enabled=remove.Enabled=false;
             try {await RunElevatedCommand("--manage-archives");}
@@ -264,7 +267,7 @@ class Setup {
             bool exists=installed!=null || File.Exists(Path.Combine(old,"usb-audit.exe")) ||
                 Microsoft.Win32.Registry.GetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\UsbAuditRust","ImagePath",null)!=null;
             install.Visible=!exists; remove.Visible=archives.Visible=exists;
-            chooseManager.Enabled=manager.Enabled=chooseReader.Enabled=reader.Enabled=browse.Enabled=desktop.Enabled=location.Enabled=!exists;
+            chooseManager.Enabled=manager.Enabled=chooseReader.Enabled=reader.Enabled=browse.Enabled=desktop.Enabled=windowsAudit.Enabled=location.Enabled=!exists;
             if(exists) {
                 location.Text=installed??old;
                 string savedManager=RegisteredPath("ManagerSid");
@@ -299,7 +302,7 @@ class Setup {
                     return;
                 }
             }
-            archives.Enabled=install.Enabled=remove.Enabled=browse.Enabled=desktop.Enabled=reader.Enabled=chooseReader.Enabled=manager.Enabled=chooseManager.Enabled=location.Enabled=false;f.ControlBox=false;
+            archives.Enabled=install.Enabled=remove.Enabled=browse.Enabled=desktop.Enabled=windowsAudit.Enabled=reader.Enabled=chooseReader.Enabled=manager.Enabled=chooseManager.Enabled=location.Enabled=false;f.ControlBox=false;
             bool serviceChanged=false;
             try {
                 string target=Path.Combine(deleting ? (RegisteredPath("InstallDir") ?? destination) : destination,"USB-Audit-Reader.exe");
@@ -313,7 +316,7 @@ class Setup {
                         throw new IOException("На рабочем столе уже есть другой ярлык USB-Audit. Переименуйте его или снимите отметку о создании ярлыка.");
                 }
                 state.Text=deleting?"Удаление программы…":"Установка службы…";
-                if(!await RunElevated(deleting,destination,account,owner)) {
+                if(!await RunElevated(deleting,destination,account,owner,windowsAudit.Checked)) {
                     state.Text="Операция не завершена.";
                     return;
                 }

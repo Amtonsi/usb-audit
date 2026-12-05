@@ -2,7 +2,7 @@
 #requires -RunAsAdministrator
 [CmdletBinding()]
 param([ValidateSet('Install','Remove','Archive','DeleteArchive','Export','ReportActive','ReportArchive','Import')][string]$Action='Install',
-      [string]$Binary,[string]$InstallDir,[switch]$DesktopShortcut,
+      [string]$Binary,[string]$InstallDir,[switch]$DesktopShortcut,[switch]$ConfigureWindowsAudit,
       [string]$ReportReader,[string]$ManagerAccount,[string[]]$DestinationFolder,[string]$Path,[string]$ArchiveName)
 $ErrorActionPreference='Stop'
 $name='UsbAuditRust'
@@ -36,6 +36,91 @@ function Assert-ProtectedPath([string]$Target) {
             }
         }
         $part=Split-Path $part -Parent
+    }
+}
+
+# Apply only the audit categories the collector and the archive SACL use.
+$auditCategories=[ordered]@{
+    '0cce9245-69ae-11d9-bed3-505054503030'=3 # Removable Storage
+    '0cce9248-69ae-11d9-bed3-505054503030'=1 # Plug and Play Activity
+    '0cce921d-69ae-11d9-bed3-505054503030'=3 # File System
+}
+function Get-WindowsAuditSetting([string]$Id) {
+    if(!('UsbAudit.WindowsAuditPolicy' -as [type])){
+        Add-Type -TypeDefinition @"
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+namespace UsbAudit {
+    public static class WindowsAuditPolicy {
+        [StructLayout(LayoutKind.Sequential)]
+        private struct AuditInfo {
+            public Guid Subcategory;
+            public uint Setting;
+            public Guid Category;
+        }
+        [DllImport("advapi32.dll", SetLastError=true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool AuditQuerySystemPolicy(ref Guid subcategory, uint count, out IntPtr info);
+        [DllImport("advapi32.dll")] private static extern void AuditFree(IntPtr memory);
+        public static int Read(Guid subcategory) {
+            IntPtr data;
+            if (!AuditQuerySystemPolicy(ref subcategory,1,out data))
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            try { return (int)(((AuditInfo)Marshal.PtrToStructure(data,typeof(AuditInfo))).Setting & 3); }
+            finally { AuditFree(data); }
+        }
+    }
+}
+"@
+    }
+    [UsbAudit.WindowsAuditPolicy]::Read([guid]$Id)
+}
+function Set-WindowsAuditSetting([string]$Id,[int]$Setting) {
+    $success=if($Setting -band 1){'enable'}else{'disable'}
+    $failure=if($Setting -band 2){'enable'}else{'disable'}
+    & "$env:SystemRoot\System32\auditpol.exe" /set "/subcategory:{$Id}" "/success:$success" "/failure:$failure" | Out-Null
+    if($LASTEXITCODE -or (Get-WindowsAuditSetting $Id) -ne $Setting){
+        throw "Windows не подтвердила настройку аудита {$Id}. Проверьте действующую политику АРМ."
+    }
+}
+function Restore-ManagedAuditPolicy([string]$RegistryKey) {
+    $saved=(Get-ItemProperty -LiteralPath $RegistryKey -ErrorAction SilentlyContinue).WindowsAuditChanges
+    if(!$saved){return}
+    foreach($entry in @($saved | ConvertFrom-Json)){
+        if(!$auditCategories.Contains($entry.Id) -or [int]$entry.Before -notin 0,1,2,3 -or [int]$entry.Applied -notin 0,1,2,3){
+            throw 'Параметры сохранённой политики аудита имеют неверный формат.'
+        }
+        $current=Get-WindowsAuditSetting $entry.Id
+        if($current -eq [int]$entry.Applied){
+            Set-WindowsAuditSetting $entry.Id ([int]$entry.Before)
+        } elseif($current -ne [int]$entry.Before){
+            Write-Warning "Аудит {$($entry.Id)} изменён после установки. Текущее значение сохранено."
+        }
+    }
+    Remove-ItemProperty -LiteralPath $RegistryKey -Name WindowsAuditChanges
+}
+function Enable-ManagedAuditPolicy([string]$RegistryKey) {
+    $changes=@(foreach($id in $auditCategories.Keys){
+        $before=Get-WindowsAuditSetting $id
+        $applied=$before -bor $auditCategories[$id]
+        if($before -ne $applied){[pscustomobject]@{Id=$id;Before=$before;Applied=$applied}}
+    })
+    if(!$changes.Count){return}
+    $managed=@()
+    try {
+        foreach($entry in $changes){
+            $current=Get-WindowsAuditSetting $entry.Id
+            if($current -eq $entry.Applied){continue}
+            if($current -ne $entry.Before){throw "Политика аудита {$($entry.Id)} изменилась во время установки."}
+            # Record each change just before applying it so uninstall can recover from interruption.
+            $managed+= $entry
+            Set-ItemProperty -LiteralPath $RegistryKey -Name WindowsAuditChanges -Value (ConvertTo-Json -InputObject $managed -Compress)
+            Set-WindowsAuditSetting $entry.Id $entry.Applied
+        }
+    } catch {
+        Restore-ManagedAuditPolicy $RegistryKey
+        throw
     }
 }
 
@@ -108,6 +193,7 @@ try {
             $file=Join-Path $base $leaf
             if(Test-Path -LiteralPath $file){Remove-Item -LiteralPath $file}
         }
+        Restore-ManagedAuditPolicy $key
         if($config.InstallDir){Remove-ItemProperty -LiteralPath $key -Name InstallDir}
         if($config.ManagerSid){Remove-ItemProperty -LiteralPath $key -Name ManagerSid}
         return
@@ -209,8 +295,14 @@ try {
             Set-Acl -LiteralPath $installedGuide -AclObject (Get-Acl -LiteralPath $exe)
         }
     }
-    New-Service -Name $name -BinaryPathName $image -DisplayName 'USB-Audit (Rust)' -StartupType Automatic | Out-Null
-    Start-Service $name
+    if($ConfigureWindowsAudit){Enable-ManagedAuditPolicy $key}
+    try {
+        New-Service -Name $name -BinaryPathName $image -DisplayName 'USB-Audit (Rust)' -StartupType Automatic | Out-Null
+        Start-Service $name
+    } catch {
+        if($ConfigureWindowsAudit){Restore-ManagedAuditPolicy $key}
+        throw
+    }
     Get-Service $name
 } finally {
     if($hasLock){$mutex.ReleaseMutex()}

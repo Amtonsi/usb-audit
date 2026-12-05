@@ -58,7 +58,7 @@ code,pre{font: .88rem/1.45 Consolas,"Courier New",monospace}pre{padding:1rem;bac
 <li>Откройте <code>USB-Audit-Installer.exe</code>. Кнопка «Руководство» доступна в мастере.</li>
 <li>Нажмите «Выбрать…» рядом с полем администратора. Выберите конкретную учётную запись Windows с правами администратора.</li>
 <li>Кнопкой «Выбрать…» рядом с полем читателя укажите пользователя или группу, которым разрешён просмотр HTML. Имя можно ввести вручную.</li>
-<li>Выберите отдельную папку внутри <code>Program Files</code>. Для ярлыка оставьте соответствующую отметку. Ярлык создаётся на рабочем столе пользователя, открывшего мастер, в том числе при перенаправлении папки в OneDrive.</li>
+<li>Выберите отдельную папку внутри <code>Program Files</code>. Для ярлыка оставьте соответствующую отметку. Ярлык создаётся на рабочем столе пользователя, открывшего мастер, в том числе при перенаправлении папки в OneDrive.</li><li>Оставьте галочку «Настроить аудит Windows для USB-Audit», чтобы мастер включил регистрацию обращений к СНИ, событий Plug and Play и файлового аудита для архивов. Если аудит на АРМ уже настраивает администратор, снимите галочку для сохранения действующей политики.</li>
 <li>Нажмите «Установить» и подтвердите запрос Windows выбранной учётной записью администратора. Мастер сверит SID подтверждающей учётной записи.</li>
 <li>Дождитесь запуска службы. Откройте ярлык на рабочем столе или «USB-Audit — просмотр журнала» в меню «Пуск».</li></ol>
 <div class="note">Для обслуживания через исходный сценарий <code>Manage-Service.ps1</code> требуется Windows PowerShell x64 с повышенными правами. Каталоги приёма для сопоставления переноса с USB можно задать параметром <code>-DestinationFolder</code> при установке через этот сценарий.</div>
@@ -98,7 +98,7 @@ code,pre{font: .88rem/1.45 Consolas,"Courier New",monospace}pre{padding:1rem;bac
 <section class="chapter" id="remove"><header class="chapter-head"><small>Глава 06</small><h2>Удаление и повторная установка</h2></header><div class="body"><ol>
 <li>Закройте окно журнала, запустите тот же EXE и нажмите «Удалить ПО».</li>
 <li>Подтвердите действие учётной записью администратора, выбранной при установке.</li>
-<li>Мастер удалит службу, программные файлы и относящийся к этой установке ярлык текущего пользователя. База и архивы останутся в прежней папке данных.</li>
+<li>Мастер удалит службу, программные файлы и относящийся к этой установке ярлык текущего пользователя. База и архивы останутся в прежней папке данных. Настройки аудита, внесённые мастером, возвращаются к прежним значениям, если эти настройки не менялись после установки.</li>
 <li>Чтобы назначить другого ответственного, удалите программу через прежнего ответственного и установите заново.</li></ol>
 <div class="note">При удалении сборки, выпущенной до сохранения SID ответственного, достаточно локального администратора. Системные полномочия администраторов на уровне Windows сохраняются.</div></div></section>
 
@@ -126,6 +126,7 @@ Get-FileHash .\rust\USB-Audit-Installer.exe -Algorithm SHA256</code></pre></div>
 <article class="test-card" id="UA-13"><h3>UA-13. 2.0.0-alpha.2 &#183; Защита программы и архивов</h3><table><tbody><tr><th scope="row">Время</th><td>06.12.2026</td></tr><tr><th scope="row">Среда</th><td>Ноутбук Windows x64, сборка 26300</td></tr><tr><th scope="row">Выполнение</th><td>Запросить права записи и удаления, управление службой и доступ к архиву из обычной сессии.</td></tr><tr><th scope="row">Ожидаемое поведение и критерий</th><td>Обычный токен получает отказ. Отказы архива видны в HTML при включённом аудите.</td></tr><tr><th scope="row">Фактический результат</th><td>Отказ NTFS, реестра и диспетчера служб. В HTML отмечены три отказа 4656 по архиву.</td></tr><tr><th scope="row">Статус</th><td><span class="test-badge">PASS</span></td></tr></tbody></table><p class="test-proof"><a download="USB-Audit-UA-13.html" href="data:text/html;charset=utf-8;base64,PCFkb2N0eXBlIGh0bWw+PGh0bWwgbGFuZz0icnUiPjxoZWFkPjxtZXRhIGNoYXJzZXQ9InV0Zi04Ij48bWV0YSBuYW1lPSJ2aWV3cG9ydCIgY29udGVudD0id2lkdGg9ZGV2aWNlLXdpZHRoLGluaXRpYWwtc2NhbGU9MSI+PHRpdGxlPtCf0YDQvtGC0L7QutC+0Lsg0L/RgNC+0LLQtdGA0LrQuCDCtyBVQS0xMzwvdGl0bGU+CjxzdHlsZT5ib2R5e21heC13aWR0aDo1NHJlbTttYXJnaW46MnJlbSBhdXRvO3BhZGRpbmc6MCAxLjI1cmVtO2ZvbnQ6MTZweC8xLjU1ICJTZWdvZSBVSSIsQXJpYWwsc2Fucy1zZXJpZjtjb2xvcjojMTUxNTE1fWhlYWRlcntib3JkZXItYm90dG9tOjRweCBzb2xpZCAjZjRjZTIwfWgxe2ZvbnQtc2l6ZToxLjY1cmVtO2xpbmUtaGVpZ2h0OjEuMn10YWJsZXtib3JkZXItY29sbGFwc2U6Y29sbGFwc2U7d2lkdGg6MTAwJTttYXJnaW46MS41cmVtIDB9dGgsdGR7Ym9yZGVyLWJvdHRvbToxcHggc29saWQgI2FhYTt0ZXh0LWFsaWduOmxlZnQ7cGFkZGluZzouNXJlbTt2ZXJ0aWNhbC1hbGlnbjp0b3B9dGh7d2lkdGg6MjYlO2JhY2tncm91bmQ6I2YyZjJmMn0uYm9keXt3aGl0ZS1zcGFjZTpwcmUtd3JhcDtvdmVyZmxvdy13cmFwOmFueXdoZXJlfWF7Y29sb3I6aW5oZXJpdH08L3N0eWxlPjwvaGVhZD4KPGJvZHk+PGhlYWRlcj48cD5VU0ItQXVkaXQgwrcg0J/RgNC+0YLQvtC60L7QuyDQv9GA0L7QstC10YDQutC4PC9wPjxoMT5VQS0xMy4gMi4wLjAtYWxwaGEuMiAmIzE4Mzsg0JfQsNGJ0LjRgtCwINC/0YDQvtCz0YDQsNC80LzRiyDQuCDQsNGA0YXQuNCy0L7QsjwvaDE+PC9oZWFkZXI+PHRhYmxlPjx0Ym9keT48dHI+PHRoIHNjb3BlPSJyb3ciPtCS0YDQtdC80Y88L3RoPjx0ZD4wNi4xMi4yMDI2PC90ZD48L3RyPjx0cj48dGggc2NvcGU9InJvdyI+0KHRgNC10LTQsDwvdGg+PHRkPtCd0L7Rg9GC0LHRg9C6IFdpbmRvd3MgeDY0LCDRgdCx0L7RgNC60LAgMjYzMDA8L3RkPjwvdHI+PHRyPjx0aCBzY29wZT0icm93Ij7QktGL0L/QvtC70L3QtdC90LjQtTwvdGg+PHRkPtCX0LDQv9GA0L7RgdC40YLRjCDQv9GA0LDQstCwINC30LDQv9C40YHQuCDQuCDRg9C00LDQu9C10L3QuNGPLCDRg9C/0YDQsNCy0LvQtdC90LjQtSDRgdC70YPQttCx0L7QuSDQuCDQtNC+0YHRgtGD0L8g0Log0LDRgNGF0LjQstGDINC40Lcg0L7QsdGL0YfQvdC+0Lkg0YHQtdGB0YHQuNC4LjwvdGQ+PC90cj48dHI+PHRoIHNjb3BlPSJyb3ciPtCe0LbQuNC00LDQtdC80L7QtSDQv9C+0LLQtdC00LXQvdC40LUg0Lgg0LrRgNC40YLQtdGA0LjQuTwvdGg+PHRkPtCe0LHRi9GH0L3Ri9C5INGC0L7QutC10L0g0L/QvtC70YPRh9Cw0LXRgiDQvtGC0LrQsNC3LiDQntGC0LrQsNC30Ysg0LDRgNGF0LjQstCwINCy0LjQtNC90Ysg0LIgSFRNTCDQv9GA0Lgg0LLQutC70Y7Rh9GR0L3QvdC+0Lwg0LDRg9C00LjRgtC1LjwvdGQ+PC90cj48dHI+PHRoIHNjb3BlPSJyb3ciPtCk0LDQutGC0LjRh9C10YHQutC40Lkg0YDQtdC30YPQu9GM0YLQsNGCPC90aD48dGQ+0J7RgtC60LDQtyBOVEZTLCDRgNC10LXRgdGC0YDQsCDQuCDQtNC40YHQv9C10YLRh9C10YDQsCDRgdC70YPQttCxLiDQkiBIVE1MINC+0YLQvNC10YfQtdC90Ysg0YLRgNC4INC+0YLQutCw0LfQsCA0NjU2INC/0L4g0LDRgNGF0LjQstGDLjwvdGQ+PC90cj48dHI+PHRoIHNjb3BlPSJyb3ciPtCh0YLQsNGC0YPRgTwvdGg+PHRkPjxzcGFuIGNsYXNzPSJ0ZXN0LWJhZGdlIj5QQVNTPC9zcGFuPjwvdGQ+PC90cj48L3Rib2R5PjwvdGFibGU+PGgyPtCf0L7QtNGC0LLQtdGA0LbQtNC10L3QuNC1PC9oMj48ZGl2IGNsYXNzPSJib2R5Ij7Qn9C+0LTRgtCy0LXRgNC20LTQtdC90Ysg0L7RgtC60LDQtyDQsiBOVEZTINC90LAgRVhFLCByZWRiLCBJbnZlbnRvcnkucHMxINC4IEhUTUwsINC+0YLQutCw0Lcg0L3QsCDQuNC30LzQtdC90LXQvdC40LUg0LrQvtC90YTQuNCz0YPRgNCw0YbQuNC4LCDQvtGB0YLQsNC90L7QstC60YMg0Lgg0YPQtNCw0LvQtdC90LjQtSDRgdC70YPQttCx0YssINC30LDQv9GA0LXRgiDQt9Cw0L/QuNGB0Lgg0LIg0LrQu9GO0Ycg0YPRgdGC0LDQvdC+0LLQutC4LiDQl9Cw0YnQuNGC0LAg0L/RgNC+0LLQtdGA0LXQvdCwINC/0YDQvtGC0LjQsiDQv9C+0LvRjNC30L7QstCw0YLQtdC70Y8g0LHQtdC3INC/0L7QstGL0YjQtdC90LjRjy48L2Rpdj48cD48L3A+PC9ib2R5PjwvaHRtbD4=">Скачать подтверждение</a> </p></article>
 <article class="test-card" id="UA-14"><h3>UA-14. 2.0.0-alpha.2 &#183; Рост памяти</h3><table><tbody><tr><th scope="row">Время</th><td>06.12.2026</td></tr><tr><th scope="row">Среда</th><td>Ноутбук Windows x64, сборка 26300</td></tr><tr><th scope="row">Выполнение</th><td>Под нагрузкой измерять частную память, рабочий набор и дескрипторы. Проверить очистку старого рабочего состояния.</td></tr><tr><th scope="row">Ожидаемое поведение и критерий</th><td>После прогрева нет устойчивого роста за время испытания. Записи закрытых сеансов остаются в журнале.</td></tr><tr><th scope="row">Фактический результат</th><td>40 наблюдений за 216 секунд. Частная память 3,11–4,00 МиБ, итог 3,85 МиБ, дескрипторы 115–126, итог 115.</td></tr><tr><th scope="row">Статус</th><td><span class="test-badge">PASS</span></td></tr></tbody></table><p class="test-proof"><a download="USB-Audit-UA-14.html" href="data:text/html;charset=utf-8;base64,PCFkb2N0eXBlIGh0bWw+PGh0bWwgbGFuZz0icnUiPjxoZWFkPjxtZXRhIGNoYXJzZXQ9InV0Zi04Ij48bWV0YSBuYW1lPSJ2aWV3cG9ydCIgY29udGVudD0id2lkdGg9ZGV2aWNlLXdpZHRoLGluaXRpYWwtc2NhbGU9MSI+PHRpdGxlPtCf0YDQvtGC0L7QutC+0Lsg0L/RgNC+0LLQtdGA0LrQuCDCtyBVQS0xNDwvdGl0bGU+CjxzdHlsZT5ib2R5e21heC13aWR0aDo1NHJlbTttYXJnaW46MnJlbSBhdXRvO3BhZGRpbmc6MCAxLjI1cmVtO2ZvbnQ6MTZweC8xLjU1ICJTZWdvZSBVSSIsQXJpYWwsc2Fucy1zZXJpZjtjb2xvcjojMTUxNTE1fWhlYWRlcntib3JkZXItYm90dG9tOjRweCBzb2xpZCAjZjRjZTIwfWgxe2ZvbnQtc2l6ZToxLjY1cmVtO2xpbmUtaGVpZ2h0OjEuMn10YWJsZXtib3JkZXItY29sbGFwc2U6Y29sbGFwc2U7d2lkdGg6MTAwJTttYXJnaW46MS41cmVtIDB9dGgsdGR7Ym9yZGVyLWJvdHRvbToxcHggc29saWQgI2FhYTt0ZXh0LWFsaWduOmxlZnQ7cGFkZGluZzouNXJlbTt2ZXJ0aWNhbC1hbGlnbjp0b3B9dGh7d2lkdGg6MjYlO2JhY2tncm91bmQ6I2YyZjJmMn0uYm9keXt3aGl0ZS1zcGFjZTpwcmUtd3JhcDtvdmVyZmxvdy13cmFwOmFueXdoZXJlfWF7Y29sb3I6aW5oZXJpdH08L3N0eWxlPjwvaGVhZD4KPGJvZHk+PGhlYWRlcj48cD5VU0ItQXVkaXQgwrcg0J/RgNC+0YLQvtC60L7QuyDQv9GA0L7QstC10YDQutC4PC9wPjxoMT5VQS0xNC4gMi4wLjAtYWxwaGEuMiAmIzE4Mzsg0KDQvtGB0YIg0L/QsNC80Y/RgtC4PC9oMT48L2hlYWRlcj48dGFibGU+PHRib2R5Pjx0cj48dGggc2NvcGU9InJvdyI+0JLRgNC10LzRjzwvdGg+PHRkPjA2LjEyLjIwMjY8L3RkPjwvdHI+PHRyPjx0aCBzY29wZT0icm93Ij7QodGA0LXQtNCwPC90aD48dGQ+0J3QvtGD0YLQsdGD0LogV2luZG93cyB4NjQsINGB0LHQvtGA0LrQsCAyNjMwMDwvdGQ+PC90cj48dHI+PHRoIHNjb3BlPSJyb3ciPtCS0YvQv9C+0LvQvdC10L3QuNC1PC90aD48dGQ+0J/QvtC0INC90LDQs9GA0YPQt9C60L7QuSDQuNC30LzQtdGA0Y/RgtGMINGH0LDRgdGC0L3Rg9GOINC/0LDQvNGP0YLRjCwg0YDQsNCx0L7Rh9C40Lkg0L3QsNCx0L7RgCDQuCDQtNC10YHQutGA0LjQv9GC0L7RgNGLLiDQn9GA0L7QstC10YDQuNGC0Ywg0L7Rh9C40YHRgtC60YMg0YHRgtCw0YDQvtCz0L4g0YDQsNCx0L7Rh9C10LPQviDRgdC+0YHRgtC+0Y/QvdC40Y8uPC90ZD48L3RyPjx0cj48dGggc2NvcGU9InJvdyI+0J7QttC40LTQsNC10LzQvtC1INC/0L7QstC10LTQtdC90LjQtSDQuCDQutGA0LjRgtC10YDQuNC5PC90aD48dGQ+0J/QvtGB0LvQtSDQv9GA0L7Qs9GA0LXQstCwINC90LXRgiDRg9GB0YLQvtC50YfQuNCy0L7Qs9C+INGA0L7RgdGC0LAg0LfQsCDQstGA0LXQvNGPINC40YHQv9GL0YLQsNC90LjRjy4g0JfQsNC/0LjRgdC4INC30LDQutGA0YvRgtGL0YUg0YHQtdCw0L3RgdC+0LIg0L7RgdGC0LDRjtGC0YHRjyDQsiDQttGD0YDQvdCw0LvQtS48L3RkPjwvdHI+PHRyPjx0aCBzY29wZT0icm93Ij7QpNCw0LrRgtC40YfQtdGB0LrQuNC5INGA0LXQt9GD0LvRjNGC0LDRgjwvdGg+PHRkPjQwINC90LDQsdC70Y7QtNC10L3QuNC5INC30LAgMjE2INGB0LXQutGD0L3QtC4g0KfQsNGB0YLQvdCw0Y8g0L/QsNC80Y/RgtGMIDMsMTHigJM0LDAwINCc0LjQkSwg0LjRgtC+0LMgMyw4NSDQnNC40JEsINC00LXRgdC60YDQuNC/0YLQvtGA0YsgMTE14oCTMTI2LCDQuNGC0L7QsyAxMTUuPC90ZD48L3RyPjx0cj48dGggc2NvcGU9InJvdyI+0KHRgtCw0YLRg9GBPC90aD48dGQ+PHNwYW4gY2xhc3M9InRlc3QtYmFkZ2UiPlBBU1M8L3NwYW4+PC90ZD48L3RyPjwvdGJvZHk+PC90YWJsZT48aDI+0J/QvtC00YLQstC10YDQttC00LXQvdC40LU8L2gyPjxkaXYgY2xhc3M9ImJvZHkiPtCg0LDQsdC+0YfQuNC5INC90LDQsdC+0YAgMTIsMDXigJMxMiw4MyDQnNC40JEuINCn0LDRgdGC0L3QsNGPINC/0LDQvNGP0YLRjCDQtNC+0YfQtdGA0L3QuNGFIFBvd2VyU2hlbGwg0LIg0YHRg9C80LzQtSA4NSw2NuKAkzE2Myw3NiDQnNC40JEsINC40YLQvtCzIDg3LDg1INCc0LjQkS4g0J/QuNC60Lgg0YHQvtCy0L/QsNC70Lgg0YEg0LPQtdC90LXRgNCw0YbQuNC10LkgSFRNTC4g0J/RgNC+0LPQvtC9INC+0LPRgNCw0L3QuNGH0LXQvSAyMTYg0YHQtdC60YPQvdC00LDQvNC4LjwvZGl2PjxwPjwvcD48L2JvZHk+PC9odG1sPg==">Скачать подтверждение</a> </p></article>
 <article class="test-card" id="UA-15"><h3>UA-15. 2.0.0-alpha.2 &#183; Удаление закрытого архива</h3><table><tbody><tr><th scope="row">Время</th><td>06.12.2026</td></tr><tr><th scope="row">Среда</th><td>Ноутбук Windows x64, сборка 26300, изолированная установка и автотест Rust</td></tr><tr><th scope="row">Выполнение</th><td>Выбрать тестовый архив в мастере, подтвердить удаление назначенным администратором и сверить JSONL, данные и активный журнал.</td></tr><tr><th scope="row">Ожидаемое поведение и критерий</th><td>Только указанный архив удаляется, активная история и подтверждение остаются.</td></tr><tr><th scope="row">Фактический результат</th><td>Через мастер удалён тестовый архив из 365 строк. Исходный JSONL исчез, закрытая группа пропала из HTML, активная история и запись archiveAudit сохранились.</td></tr><tr><th scope="row">Статус</th><td><span class="test-badge">PASS</span></td></tr></tbody></table><p class="test-proof"><a download="USB-Audit-UA-15.html" href="data:text/html;charset=utf-8;base64,PCFkb2N0eXBlIGh0bWw+PGh0bWwgbGFuZz0icnUiPjxoZWFkPjxtZXRhIGNoYXJzZXQ9InV0Zi04Ij48bWV0YSBuYW1lPSJ2aWV3cG9ydCIgY29udGVudD0id2lkdGg9ZGV2aWNlLXdpZHRoLGluaXRpYWwtc2NhbGU9MSI+PHRpdGxlPtCf0YDQvtGC0L7QutC+0Lsg0L/RgNC+0LLQtdGA0LrQuCDCtyBVQS0xNTwvdGl0bGU+CjxzdHlsZT5ib2R5e21heC13aWR0aDo1NHJlbTttYXJnaW46MnJlbSBhdXRvO3BhZGRpbmc6MCAxLjI1cmVtO2ZvbnQ6MTZweC8xLjU1ICJTZWdvZSBVSSIsQXJpYWwsc2Fucy1zZXJpZjtjb2xvcjojMTUxNTE1fWhlYWRlcntib3JkZXItYm90dG9tOjRweCBzb2xpZCAjZjRjZTIwfWgxe2ZvbnQtc2l6ZToxLjY1cmVtO2xpbmUtaGVpZ2h0OjEuMn10YWJsZXtib3JkZXItY29sbGFwc2U6Y29sbGFwc2U7d2lkdGg6MTAwJTttYXJnaW46MS41cmVtIDB9dGgsdGR7Ym9yZGVyLWJvdHRvbToxcHggc29saWQgI2FhYTt0ZXh0LWFsaWduOmxlZnQ7cGFkZGluZzouNXJlbTt2ZXJ0aWNhbC1hbGlnbjp0b3B9dGh7d2lkdGg6MjYlO2JhY2tncm91bmQ6I2YyZjJmMn0uYm9keXt3aGl0ZS1zcGFjZTpwcmUtd3JhcDtvdmVyZmxvdy13cmFwOmFueXdoZXJlfWF7Y29sb3I6aW5oZXJpdH08L3N0eWxlPjwvaGVhZD4KPGJvZHk+PGhlYWRlcj48cD5VU0ItQXVkaXQgwrcg0J/RgNC+0YLQvtC60L7QuyDQv9GA0L7QstC10YDQutC4PC9wPjxoMT5VQS0xNS4gMi4wLjAtYWxwaGEuMiAmIzE4Mzsg0KPQtNCw0LvQtdC90LjQtSDQt9Cw0LrRgNGL0YLQvtCz0L4g0LDRgNGF0LjQstCwPC9oMT48L2hlYWRlcj48dGFibGU+PHRib2R5Pjx0cj48dGggc2NvcGU9InJvdyI+0JLRgNC10LzRjzwvdGg+PHRkPjA2LjEyLjIwMjY8L3RkPjwvdHI+PHRyPjx0aCBzY29wZT0icm93Ij7QodGA0LXQtNCwPC90aD48dGQ+0J3QvtGD0YLQsdGD0LogV2luZG93cyB4NjQsINGB0LHQvtGA0LrQsCAyNjMwMCwg0LjQt9C+0LvQuNGA0L7QstCw0L3QvdCw0Y8g0YPRgdGC0LDQvdC+0LLQutCwINC4INCw0LLRgtC+0YLQtdGB0YIgUnVzdDwvdGQ+PC90cj48dHI+PHRoIHNjb3BlPSJyb3ciPtCS0YvQv9C+0LvQvdC10L3QuNC1PC90aD48dGQ+0JLRi9Cx0YDQsNGC0Ywg0YLQtdGB0YLQvtCy0YvQuSDQsNGA0YXQuNCyINCyINC80LDRgdGC0LXRgNC1LCDQv9C+0LTRgtCy0LXRgNC00LjRgtGMINGD0LTQsNC70LXQvdC40LUg0L3QsNC30L3QsNGH0LXQvdC90YvQvCDQsNC00LzQuNC90LjRgdGC0YDQsNGC0L7RgNC+0Lwg0Lgg0YHQstC10YDQuNGC0YwgSlNPTkwsINC00LDQvdC90YvQtSDQuCDQsNC60YLQuNCy0L3Ri9C5INC20YPRgNC90LDQuy48L3RkPjwvdHI+PHRyPjx0aCBzY29wZT0icm93Ij7QntC20LjQtNCw0LXQvNC+0LUg0L/QvtCy0LXQtNC10L3QuNC1INC4INC60YDQuNGC0LXRgNC40Lk8L3RoPjx0ZD7QotC+0LvRjNC60L4g0YPQutCw0LfQsNC90L3Ri9C5INCw0YDRhdC40LIg0YPQtNCw0LvRj9C10YLRgdGPLCDQsNC60YLQuNCy0L3QsNGPINC40YHRgtC+0YDQuNGPINC4INC/0L7QtNGC0LLQtdGA0LbQtNC10L3QuNC1INC+0YHRgtCw0Y7RgtGB0Y8uPC90ZD48L3RyPjx0cj48dGggc2NvcGU9InJvdyI+0KTQsNC60YLQuNGH0LXRgdC60LjQuSDRgNC10LfRg9C70YzRgtCw0YI8L3RoPjx0ZD7Qp9C10YDQtdC3INC80LDRgdGC0LXRgCDRg9C00LDQu9GR0L0g0YLQtdGB0YLQvtCy0YvQuSDQsNGA0YXQuNCyINC40LcgMzY1INGB0YLRgNC+0LouINCY0YHRhdC+0LTQvdGL0LkgSlNPTkwg0LjRgdGH0LXQtywg0LfQsNC60YDRi9GC0LDRjyDQs9GA0YPQv9C/0LAg0L/RgNC+0L/QsNC70LAg0LjQtyBIVE1MLCDQsNC60YLQuNCy0L3QsNGPINC40YHRgtC+0YDQuNGPINC4INC30LDQv9C40YHRjCBhcmNoaXZlQXVkaXQg0YHQvtGF0YDQsNC90LjQu9C40YHRjC48L3RkPjwvdHI+PHRyPjx0aCBzY29wZT0icm93Ij7QodGC0LDRgtGD0YE8L3RoPjx0ZD48c3BhbiBjbGFzcz0idGVzdC1iYWRnZSI+UEFTUzwvc3Bhbj48L3RkPjwvdHI+PC90Ym9keT48L3RhYmxlPjxoMj7Qn9C+0LTRgtCy0LXRgNC20LTQtdC90LjQtTwvaDI+PGRpdiBjbGFzcz0iYm9keSI+0JDQstGC0L7RgtC10YHRgiBxYTo6ZGVsZXRlX2FyY2hpdmVfZXJhc2VzX3NlbGVjdGVkX3Jvd3NfYW5kX2tlZXBzX2F1ZGl0X2FuZF9hY3RpdmVfZGF0YTogUEFTUy4g0J/RgNC+0LLQtdGA0LXQvdC+INGB0L7RhdGA0LDQvdC10L3QuNC1INGB0L7QsdGL0YLQuNGPIGFyY2hpdmVBdWRpdCDQuCDQv9C+0LLQtdC00LXQvdC40LUg0L/RgNC4INC/0L7QstGC0L7RgNC90L7QvCDQt9Cw0L/RgNC+0YHQtS4KCtCf0YDQvtGC0L7QutC+0Lsg0L7RgiAwNi4xMi4yMDI2LiDQnNCw0YHRgtC10YAg0L7RgtC60YDRi9C7INCy0YvQsdC+0YAg0LDRgNGF0LjQstCwINC4INC/0L7RgtGA0LXQsdC+0LLQsNC7INC+0YLQtNC10LvRjNC90L7QtSDQv9C+0LTRgtCy0LXRgNC20LTQtdC90LjQtS4g0J/QvtGB0LvQtSDQvtC/0LXRgNCw0YbQuNC4INC/0YDQvtCy0LXRgNC10L3QviDQvtGC0YHRg9GC0YHRgtCy0LjQtSDRhNCw0LnQu9CwLCDQvtGC0YHRg9GC0YHRgtCy0LjQtSDQs9GA0YPQv9C/0Ysg0LIgSFRNTCDQuCDQvdCw0LvQuNGH0LjQtSBhcmNoaXZlQXVkaXQg0YEg0YfQuNGB0LvQvtC8IDM2NS4g0KHQu9GD0LbQsdCwINGB0YTQvtGA0LzQuNGA0L7QstCw0LvQsCDQvtCx0L3QvtCy0LvRkdC90L3Ri9C5INC+0YLRh9GR0YIuCtCc0LDRgNC60LXRgCDQvdCw0YLRg9GA0L3QvtCz0L4g0LjRgdC/0YvRgtCw0L3QuNGPOiBHVUlfQVJDSElWRV9ERUxFVEVfQ09NUExFVEUuPC9kaXY+PHA+PC9wPjwvYm9keT48L2h0bWw+">Скачать подтверждение</a> </p></article>
+<article class="test-card" id="UA-16"><h3>UA-16. 2.0.0-alpha.2 &#183; Настройка аудита Windows из мастера</h3><table><tbody><tr><th scope="row">Время</th><td>06.12.2026</td></tr><tr><th scope="row">Среда</th><td>Ноутбук Windows x64, сборка 26300. Штатный установщик и отдельная симуляция изменений политики</td></tr><tr><th scope="row">Выполнение</th><td>Установить и удалить программу с опцией настройки аудита и без неё. Проверить откат изменённых параметров на моделируемых исходных значениях.</td></tr><tr><th scope="row">Ожидаемое поведение и критерий</th><td>Служба запускается в обоих режимах. При снятой галочке аудит ОС сохраняется. Применённые установщиком изменения обратимы.</td></tr><tr><th scope="row">Фактический результат</th><td>Оба режима установки и удаления прошли на ноутбуке. Действующие значения 3, 1 и 3 сохранились. На модели проверены изменение аудита, откат частичной ошибки и сохранение отдельно изменённой категории.</td></tr><tr><th scope="row">Статус</th><td><span class="test-badge">PASS</span></td></tr></tbody></table><p class="test-proof"><a download="USB-Audit-UA-16.html" href="data:text/html;charset=utf-8;base64,PCFkb2N0eXBlIGh0bWw+PGh0bWwgbGFuZz0icnUiPjxoZWFkPjxtZXRhIGNoYXJzZXQ9InV0Zi04Ij48bWV0YSBuYW1lPSJ2aWV3cG9ydCIgY29udGVudD0id2lkdGg9ZGV2aWNlLXdpZHRoLGluaXRpYWwtc2NhbGU9MSI+PHRpdGxlPtCf0YDQvtGC0L7QutC+0Lsg0L/RgNC+0LLQtdGA0LrQuCDCtyBVQS0xNjwvdGl0bGU+CjxzdHlsZT5ib2R5e21heC13aWR0aDo1NHJlbTttYXJnaW46MnJlbSBhdXRvO3BhZGRpbmc6MCAxLjI1cmVtO2ZvbnQ6MTZweC8xLjU1ICJTZWdvZSBVSSIsQXJpYWwsc2Fucy1zZXJpZjtjb2xvcjojMTUxNTE1fWhlYWRlcntib3JkZXItYm90dG9tOjRweCBzb2xpZCAjZjRjZTIwfWgxe2ZvbnQtc2l6ZToxLjY1cmVtO2xpbmUtaGVpZ2h0OjEuMn10YWJsZXtib3JkZXItY29sbGFwc2U6Y29sbGFwc2U7d2lkdGg6MTAwJTttYXJnaW46MS41cmVtIDB9dGgsdGR7Ym9yZGVyLWJvdHRvbToxcHggc29saWQgI2FhYTt0ZXh0LWFsaWduOmxlZnQ7cGFkZGluZzouNXJlbTt2ZXJ0aWNhbC1hbGlnbjp0b3B9dGh7d2lkdGg6MjYlO2JhY2tncm91bmQ6I2YyZjJmMn0uYm9keXt3aGl0ZS1zcGFjZTpwcmUtd3JhcDtvdmVyZmxvdy13cmFwOmFueXdoZXJlfWF7Y29sb3I6aW5oZXJpdH08L3N0eWxlPjwvaGVhZD4KPGJvZHk+PGhlYWRlcj48cD5VU0ItQXVkaXQgwrcg0J/RgNC+0YLQvtC60L7QuyDQv9GA0L7QstC10YDQutC4PC9wPjxoMT5VQS0xNi4gMi4wLjAtYWxwaGEuMiAmIzE4Mzsg0J3QsNGB0YLRgNC+0LnQutCwINCw0YPQtNC40YLQsCBXaW5kb3dzINC40Lcg0LzQsNGB0YLQtdGA0LA8L2gxPjwvaGVhZGVyPjx0YWJsZT48dGJvZHk+PHRyPjx0aCBzY29wZT0icm93Ij7QktGA0LXQvNGPPC90aD48dGQ+MDYuMTIuMjAyNjwvdGQ+PC90cj48dHI+PHRoIHNjb3BlPSJyb3ciPtCh0YDQtdC00LA8L3RoPjx0ZD7QndC+0YPRgtCx0YPQuiBXaW5kb3dzIHg2NCwg0YHQsdC+0YDQutCwIDI2MzAwLiDQqNGC0LDRgtC90YvQuSDRg9GB0YLQsNC90L7QstGJ0LjQuiDQuCDQvtGC0LTQtdC70YzQvdCw0Y8g0YHQuNC80YPQu9GP0YbQuNGPINC40LfQvNC10L3QtdC90LjQuSDQv9C+0LvQuNGC0LjQutC4PC90ZD48L3RyPjx0cj48dGggc2NvcGU9InJvdyI+0JLRi9C/0L7Qu9C90LXQvdC40LU8L3RoPjx0ZD7Qo9GB0YLQsNC90L7QstC40YLRjCDQuCDRg9C00LDQu9C40YLRjCDQv9GA0L7Qs9GA0LDQvNC80YMg0YEg0L7Qv9GG0LjQtdC5INC90LDRgdGC0YDQvtC50LrQuCDQsNGD0LTQuNGC0LAg0Lgg0LHQtdC3INC90LXRkS4g0J/RgNC+0LLQtdGA0LjRgtGMINC+0YLQutCw0YIg0LjQt9C80LXQvdGR0L3QvdGL0YUg0L/QsNGA0LDQvNC10YLRgNC+0LIg0L3QsCDQvNC+0LTQtdC70LjRgNGD0LXQvNGL0YUg0LjRgdGF0L7QtNC90YvRhSDQt9C90LDRh9C10L3QuNGP0YUuPC90ZD48L3RyPjx0cj48dGggc2NvcGU9InJvdyI+0J7QttC40LTQsNC10LzQvtC1INC/0L7QstC10LTQtdC90LjQtSDQuCDQutGA0LjRgtC10YDQuNC5PC90aD48dGQ+0KHQu9GD0LbQsdCwINC30LDQv9GD0YHQutCw0LXRgtGB0Y8g0LIg0L7QsdC+0LjRhSDRgNC10LbQuNC80LDRhS4g0J/RgNC4INGB0L3Rj9GC0L7QuSDQs9Cw0LvQvtGH0LrQtSDQsNGD0LTQuNGCINCe0KEg0YHQvtGF0YDQsNC90Y/QtdGC0YHRjy4g0J/RgNC40LzQtdC90ZHQvdC90YvQtSDRg9GB0YLQsNC90L7QstGJ0LjQutC+0Lwg0LjQt9C80LXQvdC10L3QuNGPINC+0LHRgNCw0YLQuNC80YsuPC90ZD48L3RyPjx0cj48dGggc2NvcGU9InJvdyI+0KTQsNC60YLQuNGH0LXRgdC60LjQuSDRgNC10LfRg9C70YzRgtCw0YI8L3RoPjx0ZD7QntCx0LAg0YDQtdC20LjQvNCwINGD0YHRgtCw0L3QvtCy0LrQuCDQuCDRg9C00LDQu9C10L3QuNGPINC/0YDQvtGI0LvQuCDQvdCwINC90L7Rg9GC0LHRg9C60LUuINCU0LXQudGB0YLQstGD0Y7RidC40LUg0LfQvdCw0YfQtdC90LjRjyAzLCAxINC4IDMg0YHQvtGF0YDQsNC90LjQu9C40YHRjC4g0J3QsCDQvNC+0LTQtdC70Lgg0L/RgNC+0LLQtdGA0LXQvdGLINC40LfQvNC10L3QtdC90LjQtSDQsNGD0LTQuNGC0LAsINC+0YLQutCw0YIg0YfQsNGB0YLQuNGH0L3QvtC5INC+0YjQuNCx0LrQuCDQuCDRgdC+0YXRgNCw0L3QtdC90LjQtSDQvtGC0LTQtdC70YzQvdC+INC40LfQvNC10L3RkdC90L3QvtC5INC60LDRgtC10LPQvtGA0LjQuC48L3RkPjwvdHI+PHRyPjx0aCBzY29wZT0icm93Ij7QodGC0LDRgtGD0YE8L3RoPjx0ZD48c3BhbiBjbGFzcz0idGVzdC1iYWRnZSI+UEFTUzwvc3Bhbj48L3RkPjwvdHI+PC90Ym9keT48L3RhYmxlPjxoMj7Qn9C+0LTRgtCy0LXRgNC20LTQtdC90LjQtTwvaDI+PGRpdiBjbGFzcz0iYm9keSI+V2luZG93cyB4NjQgJiMxODM7IDA2LjEyLjIwMjYuINCg0LXQttC40LzRiyBhdWRpdC1vbiDQuCBhdWRpdC1vZmY6INGB0LvRg9C20LHQsCBSdW5uaW5nLCDQv9C+0YHQu9C1INGD0LTQsNC70LXQvdC40Y8g0LjRgdGF0L7QtNC90YvQtSDQvdCw0YHRgtGA0L7QudC60Lgg0LLQvtGB0YHRgtCw0L3QvtCy0LvQtdC90Ysg0LjQu9C4INGB0L7RhdGA0LDQvdC10L3Riy4g0J3QsCDQvdC+0YPRgtCx0YPQutC1INC90LXQvtCx0YXQvtC00LjQvNGL0LUg0L/QvtC00LrQsNGC0LXQs9C+0YDQuNC4INGD0LbQtSDQsdGL0LvQuCDQstC60LvRjtGH0LXQvdGLLiDQmNC30LzQtdC90LXQvdC40LUg0LLRi9C60LvRjtGH0LXQvdC90L7Qs9C+INC30L3QsNGH0LXQvdC40Y8sINC+0YLQutCw0YIg0L/RgNC4INC+0YjQuNCx0LrQtSDQuCDRgdC+0YXRgNCw0L3QtdC90LjQtSDQv9C+0YHQu9C10LTRg9GO0YnQtdCz0L4g0LLQvdC10YjQvdC10LPQviDQuNC30LzQtdC90LXQvdC40Y8g0L/QvtC00YLQstC10YDQttC00LXQvdGLINC90LAg0LzQvtC00LXQu9C40YDRg9C10LzQvtC5INC/0L7Qu9C40YLQuNC60LUuPC9kaXY+PHA+PC9wPjwvYm9keT48L2h0bWw+">Скачать подтверждение</a> </p></article>
 <details><summary>Подробная история выпусков 1.0–1.3.8</summary>
 <h3>1.0.0</h3>
 <ul><li>Выпущена первая версия для одного локального АРМ на Windows x64. В журнале появились идентификатор экземпляра СНИ, серийный номер, сеансы подключения и извлечения, файловые обращения и отметки о неизвестных границах сеанса.</li><li>Добавлены отдельные режимы сводки изменений и всех обращений, защищённый журнал NTFS, переносимый HTML-отчёт и обслуживание архивов с подтверждением паролем назначенного администратора.</li><li>Подготовлены единый EXE, руководство с блок-схемами и полный комплект исходников под лицензией MIT. <a href="https://github.com/Amtonsi/usb-audit/tree/v1.0.0">Тег v1.0.0</a></li></ul>
@@ -3507,7 +3508,7 @@ code,pre{font: .88rem/1.45 Consolas,&quot;Courier New&quot;,monospace}pre{paddin
 &lt;li&gt;Откройте &lt;code&gt;USB-Audit-Installer.exe&lt;/code&gt;. Кнопка &#171;Руководство&#187; доступна в мастере.&lt;/li&gt;
 &lt;li&gt;Нажмите &#171;Выбрать…&#187; рядом с полем администратора. Выберите конкретную учётную запись Windows с правами администратора.&lt;/li&gt;
 &lt;li&gt;Кнопкой &#171;Выбрать…&#187; рядом с полем читателя укажите пользователя или группу, которым разрешён просмотр HTML. Имя можно ввести вручную.&lt;/li&gt;
-&lt;li&gt;Выберите отдельную папку внутри &lt;code&gt;Program Files&lt;/code&gt;. Для ярлыка оставьте соответствующую отметку. Ярлык создаётся на рабочем столе пользователя, открывшего мастер, в том числе при перенаправлении папки в OneDrive.&lt;/li&gt;
+&lt;li&gt;Выберите отдельную папку внутри &lt;code&gt;Program Files&lt;/code&gt;. Для ярлыка оставьте соответствующую отметку. Ярлык создаётся на рабочем столе пользователя, открывшего мастер, в том числе при перенаправлении папки в OneDrive.&lt;/li&gt;&lt;li&gt;Оставьте галочку &#171;Настроить аудит Windows для USB-Audit&#187;, чтобы мастер включил регистрацию обращений к СНИ, событий Plug and Play и файлового аудита для архивов. Если аудит на АРМ уже настраивает администратор, снимите галочку для сохранения действующей политики.&lt;/li&gt;
 &lt;li&gt;Нажмите &#171;Установить&#187; и подтвердите запрос Windows выбранной учётной записью администратора. Мастер сверит SID подтверждающей учётной записи.&lt;/li&gt;
 &lt;li&gt;Дождитесь запуска службы. Откройте ярлык на рабочем столе или &#171;USB-Audit — просмотр журнала&#187; в меню &#171;Пуск&#187;.&lt;/li&gt;&lt;/ol&gt;
 &lt;div class=&quot;note&quot;&gt;Для обслуживания через исходный сценарий &lt;code&gt;Manage-Service.ps1&lt;/code&gt; требуется Windows PowerShell x64 с повышенными правами. Каталоги приёма для сопоставления переноса с USB можно задать параметром &lt;code&gt;-DestinationFolder&lt;/code&gt; при установке через этот сценарий.&lt;/div&gt;
@@ -3547,7 +3548,7 @@ code,pre{font: .88rem/1.45 Consolas,&quot;Courier New&quot;,monospace}pre{paddin
 &lt;section class=&quot;chapter&quot; id=&quot;remove&quot;&gt;&lt;header class=&quot;chapter-head&quot;&gt;&lt;small&gt;Глава 06&lt;/small&gt;&lt;h2&gt;Удаление и повторная установка&lt;/h2&gt;&lt;/header&gt;&lt;div class=&quot;body&quot;&gt;&lt;ol&gt;
 &lt;li&gt;Закройте окно журнала, запустите тот же EXE и нажмите &#171;Удалить ПО&#187;.&lt;/li&gt;
 &lt;li&gt;Подтвердите действие учётной записью администратора, выбранной при установке.&lt;/li&gt;
-&lt;li&gt;Мастер удалит службу, программные файлы и относящийся к этой установке ярлык текущего пользователя. База и архивы останутся в прежней папке данных.&lt;/li&gt;
+&lt;li&gt;Мастер удалит службу, программные файлы и относящийся к этой установке ярлык текущего пользователя. База и архивы останутся в прежней папке данных. Настройки аудита, внесённые мастером, возвращаются к прежним значениям, если эти настройки не менялись после установки.&lt;/li&gt;
 &lt;li&gt;Чтобы назначить другого ответственного, удалите программу через прежнего ответственного и установите заново.&lt;/li&gt;&lt;/ol&gt;
 &lt;div class=&quot;note&quot;&gt;При удалении сборки, выпущенной до сохранения SID ответственного, достаточно локального администратора. Системные полномочия администраторов на уровне Windows сохраняются.&lt;/div&gt;&lt;/div&gt;&lt;/section&gt;
 
@@ -3793,6 +3794,19 @@ Get-FileHash .\rust\USB-Audit-Installer.exe -Algorithm SHA256&lt;/code&gt;&lt;/p
     &quot;proof&quot;: &quot;Автотест qa::delete_archive_erases_selected_rows_and_keeps_audit_and_active_data: PASS. Проверено сохранение события archiveAudit и поведение при повторном запросе.\n\nПротокол от 06.12.2026. Мастер открыл выбор архива и потребовал отдельное подтверждение. После операции проверено отсутствие файла, отсутствие группы в HTML и наличие archiveAudit с числом 365. Служба сформировала обновлённый отчёт.\nМаркер натурного испытания: GUI_ARCHIVE_DELETE_COMPLETE.&quot;,
     &quot;refs&quot;: [],
     &quot;proofFile&quot;: null
+  },
+  {
+    &quot;id&quot;: &quot;UA-16&quot;,
+    &quot;title&quot;: &quot;2.0.0-alpha.2 &#183; Настройка аудита Windows из мастера&quot;,
+    &quot;time&quot;: &quot;06.12.2026&quot;,
+    &quot;env&quot;: &quot;Ноутбук Windows x64, сборка 26300. Штатный установщик и отдельная симуляция изменений политики&quot;,
+    &quot;run&quot;: &quot;Установить и удалить программу с опцией настройки аудита и без неё. Проверить откат изменённых параметров на моделируемых исходных значениях.&quot;,
+    &quot;expected&quot;: &quot;Служба запускается в обоих режимах. При снятой галочке аудит ОС сохраняется. Применённые установщиком изменения обратимы.&quot;,
+    &quot;fact&quot;: &quot;Оба режима установки и удаления прошли на ноутбуке. Действующие значения 3, 1 и 3 сохранились. На модели проверены изменение аудита, откат частичной ошибки и сохранение отдельно изменённой категории.&quot;,
+    &quot;status&quot;: &quot;PASS&quot;,
+    &quot;proof&quot;: &quot;Windows x64 &#183; 06.12.2026. Режимы audit-on и audit-off: служба Running, после удаления исходные настройки восстановлены или сохранены. На ноутбуке необходимые подкатегории уже были включены. Изменение выключенного значения, откат при ошибке и сохранение последующего внешнего изменения подтверждены на моделируемой политике.&quot;,
+    &quot;refs&quot;: [],
+    &quot;proofFile&quot;: null
   }
 ]
 </code></pre></details>
@@ -3920,8 +3934,8 @@ class Setup {
     }
 
     // Elevated maintenance leaves the interactive user&#39;s Desktop shortcut in their own profile.
-    static System.Threading.Tasks.Task&lt;bool&gt; RunElevated(bool deleting,string path,string account,string manager) {
-        return RunElevatedCommand(deleting ? &quot;--remove-service&quot; : &quot;--install-service &quot;+Quote(path)+&quot; &quot;+Quote(account)+&quot; &quot;+Quote(manager));
+    static System.Threading.Tasks.Task&lt;bool&gt; RunElevated(bool deleting,string path,string account,string manager,bool windowsAudit) {
+        return RunElevatedCommand(deleting ? &quot;--remove-service&quot; : &quot;--install-service &quot;+Quote(path)+&quot; &quot;+Quote(account)+&quot; &quot;+Quote(manager)+(windowsAudit?&quot; audit-on&quot;:&quot; audit-off&quot;));
     }
 
     static async System.Threading.Tasks.Task&lt;bool&gt; RunElevatedCommand(string arguments) {
@@ -3932,7 +3946,7 @@ class Setup {
         }
     }
 
-    static void ManageService(bool deleting,string path,string account,string manager,string archive=null) {
+    static void ManageService(bool deleting,string path,string account,string manager,string archive=null,bool windowsAudit=false) {
         if (!new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))
             throw new InvalidOperationException(&quot;Для управления службой требуются права администратора.&quot;);
         string dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),&quot;UsbAudit-Setup-&quot;+Guid.NewGuid().ToString(&quot;N&quot;));
@@ -3950,6 +3964,7 @@ class Setup {
                 command+=&quot; -Action Install -Binary &quot;+Quote(Path.Combine(dir,&quot;usb-audit.exe&quot;))+&quot; -InstallDir &quot;+Quote(path);
                 command+=&quot; -ManagerAccount &quot;+Quote(manager);
                 if(account.Length&gt;0) command+=&quot; -ReportReader &quot;+Quote(account);
+                if(windowsAudit)command+=&quot; -ConfigureWindowsAudit&quot;;
             }
             var info=new ProcessStartInfo(ps,command){
                 UseShellExecute=false,CreateNoWindow=true,RedirectStandardError=true,
@@ -4013,7 +4028,8 @@ class Setup {
             try {
                 if(args.Length==1 &amp;&amp; args[0]==&quot;--remove-service&quot;) ManageService(true,&quot;&quot;,&quot;&quot;,&quot;&quot;);
                 else if(args.Length==1 &amp;&amp; args[0]==&quot;--manage-archives&quot;) {Application.EnableVisualStyles();ManageArchives();}
-                else if(args.Length==4 &amp;&amp; args[0]==&quot;--install-service&quot;) ManageService(false,args[1],args[2],args[3]);
+                else if(args.Length==5 &amp;&amp; args[0]==&quot;--install-service&quot; &amp;&amp; (args[4]==&quot;audit-on&quot; || args[4]==&quot;audit-off&quot;))
+                    ManageService(false,args[1],args[2],args[3],windowsAudit:args[4]==&quot;audit-on&quot;);
                 else throw new ArgumentException(&quot;Неизвестная команда установщика.&quot;);
                 return 0;
             } catch(Exception error) {
@@ -4022,7 +4038,7 @@ class Setup {
             }
         }
         Application.EnableVisualStyles();
-        var f=new Form { Text=&quot;USB-Audit — установка&quot;, ClientSize=new Size(540,440),StartPosition=FormStartPosition.CenterScreen,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false };
+        var f=new Form { Text=&quot;USB-Audit — установка&quot;, ClientSize=new Size(540,474),StartPosition=FormStartPosition.CenterScreen,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false };
         f.Font=new Font(&quot;Segoe UI&quot;,10);
         var title=new Label {Text=&quot;USB-Audit для локального АРМ&quot;,Left=22,Top=20,Width=490,Height=32,Font=new Font(&quot;Segoe UI&quot;,16)};
         string currentAccount=WindowsIdentity.GetCurrent().Name;
@@ -4035,19 +4051,20 @@ class Setup {
         var reader=new TextBox {Left=22,Top=167,Width=382,Text=Environment.UserDomainName+&quot;\\&quot;+Environment.UserName};
         var chooseReader=new Button {Left=412,Top=164,Width=100,Height=28,Text=&quot;Выбрать…&quot;,AccessibleName=&quot;Выбрать читателя&quot;};
         chooseReader.Click+=(sender,eventArgs)=&gt;reader.Text=ChooseAccount(f,reader.Text,&quot;Выберите пользователя или группу для чтения журнала.&quot;);
-        var state=new Label {Left=22,Top=320,Width=490,Height=52,Text=&quot;Для установки и удаления потребуются права администратора Windows.&quot;};
-        var install=new Button {Left=205,Top=380,Width=145,Height=32,Text=&quot;Установить&quot;};
-        var remove=new Button {Left=357,Top=380,Width=155,Height=32,Text=&quot;Удалить ПО&quot;};
+        var state=new Label {Left=22,Top=354,Width=490,Height=52,Text=&quot;Для установки и удаления потребуются права администратора Windows.&quot;};
+        var install=new Button {Left=205,Top=414,Width=145,Height=32,Text=&quot;Установить&quot;};
+        var remove=new Button {Left=357,Top=414,Width=155,Height=32,Text=&quot;Удалить ПО&quot;};
         f.Controls.AddRange(new Control[]{title,label,reader,chooseReader,state,install,remove});
         string programFiles=Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
         var location=new TextBox{Left=22,Top=241,Width=395,AccessibleName=&quot;Папка установки&quot;,Text=Path.Combine(programFiles,&quot;USB-Audit-Rust&quot;)};
         var browse=new Button{Left=423,Top=239,Width=90,Text=&quot;Обзор…&quot;};
         browse.Click+=(s,e)=&gt;{using(var picker=new FolderBrowserDialog{Description=&quot;Папка программы внутри Program Files&quot;,SelectedPath=programFiles})if(picker.ShowDialog(f)==DialogResult.OK)location.Text=picker.SelectedPath;};
         var desktop=new CheckBox{Left=22,Top=279,Width=470,Text=&quot;Создать ярлык журнала на моём рабочем столе&quot;,Checked=true};
-        f.Controls.AddRange(new Control[]{new Label{Left=22,Top=213,Width=490,Text=&quot;Папка установки&quot;},location,browse,desktop});
-        var help=new Button{Left=22,Top=380,Width=157,Height=32,Text=&quot;Руководство&quot;};
+        var windowsAudit=new CheckBox{Left=22,Top=309,Width=470,Text=&quot;Настроить аудит Windows для USB-Audit&quot;,Checked=true};
+        f.Controls.AddRange(new Control[]{new Label{Left=22,Top=213,Width=490,Text=&quot;Папка установки&quot;},location,browse,desktop,windowsAudit});
+        var help=new Button{Left=22,Top=414,Width=157,Height=32,Text=&quot;Руководство&quot;};
         help.Click+=(sender,eventArgs)=&gt;ShowGuide(f);
-        var archives=new Button{Left=188,Top=380,Width=162,Height=32,Text=&quot;Удалить архив…&quot;};
+        var archives=new Button{Left=188,Top=414,Width=162,Height=32,Text=&quot;Удалить архив…&quot;};
         archives.Click+=async (sender,eventArgs)=&gt;{
             archives.Enabled=install.Enabled=remove.Enabled=false;
             try {await RunElevatedCommand(&quot;--manage-archives&quot;);}
@@ -4062,7 +4079,7 @@ class Setup {
             bool exists=installed!=null || File.Exists(Path.Combine(old,&quot;usb-audit.exe&quot;)) ||
                 Microsoft.Win32.Registry.GetValue(@&quot;HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\UsbAuditRust&quot;,&quot;ImagePath&quot;,null)!=null;
             install.Visible=!exists; remove.Visible=archives.Visible=exists;
-            chooseManager.Enabled=manager.Enabled=chooseReader.Enabled=reader.Enabled=browse.Enabled=desktop.Enabled=location.Enabled=!exists;
+            chooseManager.Enabled=manager.Enabled=chooseReader.Enabled=reader.Enabled=browse.Enabled=desktop.Enabled=windowsAudit.Enabled=location.Enabled=!exists;
             if(exists) {
                 location.Text=installed??old;
                 string savedManager=RegisteredPath(&quot;ManagerSid&quot;);
@@ -4097,7 +4114,7 @@ class Setup {
                     return;
                 }
             }
-            archives.Enabled=install.Enabled=remove.Enabled=browse.Enabled=desktop.Enabled=reader.Enabled=chooseReader.Enabled=manager.Enabled=chooseManager.Enabled=location.Enabled=false;f.ControlBox=false;
+            archives.Enabled=install.Enabled=remove.Enabled=browse.Enabled=desktop.Enabled=windowsAudit.Enabled=reader.Enabled=chooseReader.Enabled=manager.Enabled=chooseManager.Enabled=location.Enabled=false;f.ControlBox=false;
             bool serviceChanged=false;
             try {
                 string target=Path.Combine(deleting ? (RegisteredPath(&quot;InstallDir&quot;) ?? destination) : destination,&quot;USB-Audit-Reader.exe&quot;);
@@ -4111,7 +4128,7 @@ class Setup {
                         throw new IOException(&quot;На рабочем столе уже есть другой ярлык USB-Audit. Переименуйте его или снимите отметку о создании ярлыка.&quot;);
                 }
                 state.Text=deleting?&quot;Удаление программы…&quot;:&quot;Установка службы…&quot;;
-                if(!await RunElevated(deleting,destination,account,owner)) {
+                if(!await RunElevated(deleting,destination,account,owner,windowsAudit.Checked)) {
                     state.Text=&quot;Операция не завершена.&quot;;
                     return;
                 }
@@ -4196,7 +4213,7 @@ class Reader : Form {
 #requires -RunAsAdministrator
 [CmdletBinding()]
 param([ValidateSet(&#39;Install&#39;,&#39;Remove&#39;,&#39;Archive&#39;,&#39;DeleteArchive&#39;,&#39;Export&#39;,&#39;ReportActive&#39;,&#39;ReportArchive&#39;,&#39;Import&#39;)][string]$Action=&#39;Install&#39;,
-      [string]$Binary,[string]$InstallDir,[switch]$DesktopShortcut,
+      [string]$Binary,[string]$InstallDir,[switch]$DesktopShortcut,[switch]$ConfigureWindowsAudit,
       [string]$ReportReader,[string]$ManagerAccount,[string[]]$DestinationFolder,[string]$Path,[string]$ArchiveName)
 $ErrorActionPreference=&#39;Stop&#39;
 $name=&#39;UsbAuditRust&#39;
@@ -4230,6 +4247,91 @@ function Assert-ProtectedPath([string]$Target) {
             }
         }
         $part=Split-Path $part -Parent
+    }
+}
+
+# Apply only the audit categories the collector and the archive SACL use.
+$auditCategories=[ordered]@{
+    &#39;0cce9245-69ae-11d9-bed3-505054503030&#39;=3 # Removable Storage
+    &#39;0cce9248-69ae-11d9-bed3-505054503030&#39;=1 # Plug and Play Activity
+    &#39;0cce921d-69ae-11d9-bed3-505054503030&#39;=3 # File System
+}
+function Get-WindowsAuditSetting([string]$Id) {
+    if(!(&#39;UsbAudit.WindowsAuditPolicy&#39; -as [type])){
+        Add-Type -TypeDefinition @&quot;
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+namespace UsbAudit {
+    public static class WindowsAuditPolicy {
+        [StructLayout(LayoutKind.Sequential)]
+        private struct AuditInfo {
+            public Guid Subcategory;
+            public uint Setting;
+            public Guid Category;
+        }
+        [DllImport(&quot;advapi32.dll&quot;, SetLastError=true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool AuditQuerySystemPolicy(ref Guid subcategory, uint count, out IntPtr info);
+        [DllImport(&quot;advapi32.dll&quot;)] private static extern void AuditFree(IntPtr memory);
+        public static int Read(Guid subcategory) {
+            IntPtr data;
+            if (!AuditQuerySystemPolicy(ref subcategory,1,out data))
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            try { return (int)(((AuditInfo)Marshal.PtrToStructure(data,typeof(AuditInfo))).Setting &amp; 3); }
+            finally { AuditFree(data); }
+        }
+    }
+}
+&quot;@
+    }
+    [UsbAudit.WindowsAuditPolicy]::Read([guid]$Id)
+}
+function Set-WindowsAuditSetting([string]$Id,[int]$Setting) {
+    $success=if($Setting -band 1){&#39;enable&#39;}else{&#39;disable&#39;}
+    $failure=if($Setting -band 2){&#39;enable&#39;}else{&#39;disable&#39;}
+    &amp; &quot;$env:SystemRoot\System32\auditpol.exe&quot; /set &quot;/subcategory:{$Id}&quot; &quot;/success:$success&quot; &quot;/failure:$failure&quot; | Out-Null
+    if($LASTEXITCODE -or (Get-WindowsAuditSetting $Id) -ne $Setting){
+        throw &quot;Windows не подтвердила настройку аудита {$Id}. Проверьте действующую политику АРМ.&quot;
+    }
+}
+function Restore-ManagedAuditPolicy([string]$RegistryKey) {
+    $saved=(Get-ItemProperty -LiteralPath $RegistryKey -ErrorAction SilentlyContinue).WindowsAuditChanges
+    if(!$saved){return}
+    foreach($entry in @($saved | ConvertFrom-Json)){
+        if(!$auditCategories.Contains($entry.Id) -or [int]$entry.Before -notin 0,1,2,3 -or [int]$entry.Applied -notin 0,1,2,3){
+            throw &#39;Параметры сохранённой политики аудита имеют неверный формат.&#39;
+        }
+        $current=Get-WindowsAuditSetting $entry.Id
+        if($current -eq [int]$entry.Applied){
+            Set-WindowsAuditSetting $entry.Id ([int]$entry.Before)
+        } elseif($current -ne [int]$entry.Before){
+            Write-Warning &quot;Аудит {$($entry.Id)} изменён после установки. Текущее значение сохранено.&quot;
+        }
+    }
+    Remove-ItemProperty -LiteralPath $RegistryKey -Name WindowsAuditChanges
+}
+function Enable-ManagedAuditPolicy([string]$RegistryKey) {
+    $changes=@(foreach($id in $auditCategories.Keys){
+        $before=Get-WindowsAuditSetting $id
+        $applied=$before -bor $auditCategories[$id]
+        if($before -ne $applied){[pscustomobject]@{Id=$id;Before=$before;Applied=$applied}}
+    })
+    if(!$changes.Count){return}
+    $managed=@()
+    try {
+        foreach($entry in $changes){
+            $current=Get-WindowsAuditSetting $entry.Id
+            if($current -eq $entry.Applied){continue}
+            if($current -ne $entry.Before){throw &quot;Политика аудита {$($entry.Id)} изменилась во время установки.&quot;}
+            # Record each change just before applying it so uninstall can recover from interruption.
+            $managed+= $entry
+            Set-ItemProperty -LiteralPath $RegistryKey -Name WindowsAuditChanges -Value (ConvertTo-Json -InputObject $managed -Compress)
+            Set-WindowsAuditSetting $entry.Id $entry.Applied
+        }
+    } catch {
+        Restore-ManagedAuditPolicy $RegistryKey
+        throw
     }
 }
 
@@ -4302,6 +4404,7 @@ try {
             $file=Join-Path $base $leaf
             if(Test-Path -LiteralPath $file){Remove-Item -LiteralPath $file}
         }
+        Restore-ManagedAuditPolicy $key
         if($config.InstallDir){Remove-ItemProperty -LiteralPath $key -Name InstallDir}
         if($config.ManagerSid){Remove-ItemProperty -LiteralPath $key -Name ManagerSid}
         return
@@ -4403,8 +4506,14 @@ try {
             Set-Acl -LiteralPath $installedGuide -AclObject (Get-Acl -LiteralPath $exe)
         }
     }
-    New-Service -Name $name -BinaryPathName $image -DisplayName &#39;USB-Audit (Rust)&#39; -StartupType Automatic | Out-Null
-    Start-Service $name
+    if($ConfigureWindowsAudit){Enable-ManagedAuditPolicy $key}
+    try {
+        New-Service -Name $name -BinaryPathName $image -DisplayName &#39;USB-Audit (Rust)&#39; -StartupType Automatic | Out-Null
+        Start-Service $name
+    } catch {
+        if($ConfigureWindowsAudit){Restore-ManagedAuditPolicy $key}
+        throw
+    }
     Get-Service $name
 } finally {
     if($hasLock){$mutex.ReleaseMutex()}
