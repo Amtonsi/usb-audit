@@ -14,6 +14,7 @@ const STATE: TableDefinition<u8, &str> = TableDefinition::new("state");
 const JOURNAL: TableDefinition<u64, &str> = TableDefinition::new("journal");
 const GROUPS: TableDefinition<u64, &str> = TableDefinition::new("archive_groups");
 const IMPORTS: TableDefinition<&str, u64> = TableDefinition::new("imports");
+const PENDING_DELETIONS: TableDefinition<&str, u8> = TableDefinition::new("pending_archive_deletions");
 
 pub struct Store(Database);
 
@@ -25,6 +26,7 @@ impl Store {
         tx.open_table(JOURNAL)?;
         tx.open_table(GROUPS)?;
         tx.open_table(IMPORTS)?;
+        tx.open_table(PENDING_DELETIONS)?;
         tx.commit()?;
         Ok(store)
     }
@@ -131,10 +133,11 @@ impl Store {
         let final_path = dir.join(&name);
         let tmp = dir.join(format!("{name}.pending"));
         let tx = self.0.begin_write()?;
+        let file=File::create_new(&tmp)?;
         let result = (|| -> Result<u64> {
             let journal = tx.open_table(JOURNAL)?;
             let mut groups = tx.open_table(GROUPS)?;
-            let mut writer = BufWriter::new(File::create_new(&tmp)?);
+            let mut writer = BufWriter::new(file);
             let mut count = 0;
             for row in journal.iter()? {
                 let (key, value) = row?;
@@ -164,7 +167,81 @@ impl Store {
         std::fs::rename(&tmp, &final_path)?;
         Ok((name, count))
     }
+    fn check_archive_name(name: &str) -> Result<()> {
+        let stem = name.split('.').next().unwrap_or_default().to_ascii_uppercase();
+        let device = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+            || (stem.starts_with("COM") || stem.starts_with("LPT"))
+                && stem[3..].chars().all(|c| c.is_ascii_digit() || matches!(c, '¹' | '²' | '³'));
+        if device || !name.ends_with(".jsonl") || name.len() <= ".jsonl".len()
+            || name.encode_utf16().count() > 255
+            || name.chars().any(|c| c.is_control() || matches!(c, '/' | '\\' | ':' | '"' | '<' | '>' | '|' | '?' | '*'))
+        {
+            bail!("Недопустимое имя архива JSONL");
+        }
+        Ok(())
+    }
+
+    pub fn delete_archive(&self, dir: &Path, name: &str, actor: &str) -> Result<u64> {
+        Self::check_archive_name(name)?;
+        self.recover_archives(dir)?;
+        let tx = self.0.begin_write()?;
+        let removed;
+        {
+            let mut groups = tx.open_table(GROUPS)?;
+            for entry in groups.iter()? {
+                let (_, candidate) = entry?;
+                if candidate.value() != name && candidate.value().eq_ignore_ascii_case(name) {
+                    bail!("В базе есть другое имя архива, отличающееся только регистром");
+                }
+            }
+            let mut journal = tx.open_table(JOURNAL)?;
+            let next = journal.last()?.map_or(0, |(key, _)| key.value() + 1);
+            let mut count = 0;
+            for entry in groups.extract_if(|_, group| group == name)? {
+                let (key, _) = entry?;
+                journal.remove(key.value())?;
+                count += 1;
+            }
+            if count == 0 {
+                bail!("Архив отсутствует в базе");
+            }
+            let audit = serde_json::json!({
+                "type":"archiveAudit","time":chrono::Utc::now(),"uid":uuid::Uuid::new_v4().to_string(),
+                "archive":name,"account":actor,"action":"Удаление архива через USB-Audit",
+                "result":format!("Удалено записей из базы: {count}"),"removedRows":count
+            });
+            journal.insert(next, serde_json::to_string(&audit)?.as_str())?;
+            tx.open_table(PENDING_DELETIONS)?.insert(name, 1)?;
+            removed = count;
+        }
+        // The committed marker makes file disposal recoverable across a process or power failure.
+        tx.commit()?;
+        self.finish_deletions(dir)
+            .context("Архив исключён из базы. Удаление файла ожидает повторного запуска обслуживания")?;
+        Ok(removed)
+    }
+
+    fn finish_deletions(&self, dir: &Path) -> Result<()> {
+        let read = self.0.begin_read()?;
+        let pending = read.open_table(PENDING_DELETIONS)?;
+        for entry in pending.iter()? {
+            let (name, _) = entry?;
+            Self::check_archive_name(name.value())?;
+            let path = dir.join(name.value());
+            match std::fs::remove_file(&path) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error).with_context(|| path.display().to_string()),
+            }
+            let write = self.0.begin_write()?;
+            write.open_table(PENDING_DELETIONS)?.remove(name.value())?;
+            write.commit()?;
+        }
+        Ok(())
+    }
+
     pub fn recover_archives(&self, dir: &Path) -> Result<()> {
+        self.finish_deletions(dir)?;
         if !dir.exists() {
             return Ok(());
         }
@@ -179,6 +256,7 @@ impl Store {
             if !name.starts_with("usb-") || name.len() != 53 || !name.is_ascii() {
                 continue;
             }
+            if chrono::NaiveDateTime::parse_from_str(&name[4..20],"%Y%m%dT%H%M%SZ").is_err() || &name[20..21]!="-" || !name[21..].bytes().all(|c|c.is_ascii_hexdigit()){continue}
             let group = format!("{name}.jsonl");
             let mut found = false;
             for row in groups.iter()? {

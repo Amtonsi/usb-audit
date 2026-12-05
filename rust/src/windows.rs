@@ -92,17 +92,21 @@ pub fn observe_for(root: &Path, seconds: u64) -> Result<()> {
         std::thread::sleep(Duration::from_secs(seconds));
         let _ = send.send(());
     });
-    collect(root, recv)
+    collect(root, recv, || Ok(()))
 }
 
-fn collect(root: &Path, stop: mpsc::Receiver<()>) -> Result<()> {
+fn collect(root: &Path, stop: mpsc::Receiver<()>, ready: impl FnOnce() -> Result<()>) -> Result<()> {
     let store = Store::open(&root.join("journal.redb"))?;
     fs::create_dir_all(root.join("Archive"))?;
     let archive_roots = crate::archive::aliases(&root.join("Archive"));
-    store.recover_archives(&root.join("Archive"))?;
+    let archive_recovery = store.recover_archives(&root.join("Archive"));
     let rules = crate::denial::load(&root.join("denial-sources.json"))?;
+    let mut destinations = crate::destination::Destinations::load(root)?;
     let mut state = store.load()?;
     let mut rows = state.close_at_gap();
+    if let Err(error) = archive_recovery {
+        rows.push(notice(Utc::now(), "archiveRecovery", &format!("Архивы требуют обслуживания: {error:#}")));
+    }
     if state.started || !rows.is_empty() {
         rows.push(notice(Utc::now(), "restart", "Между запусками службы наблюдение за подключениями, ETW и изменениями каталогов было прервано. Чтение Security продолжается с сохранённой позиции."));
     }
@@ -112,8 +116,7 @@ fn collect(root: &Path, stop: mpsc::Receiver<()>) -> Result<()> {
         "Служба USB-Audit запущена.",
     ));
     store.commit(&state, &rows)?;
-
-    let mut destinations = crate::destination::Destinations::load(root)?;
+    ready()?;
     let local_roots = destinations.aliases();
     let mut dirty = true;
     let mut hints = Vec::new();
@@ -326,6 +329,7 @@ fn scan_with(
             }
         }
         if drained && !full {
+            next.prune_closed_sessions(head.time, now);
             next.cursor = Some(head);
         }
     }
@@ -361,13 +365,19 @@ fn service_main(_: Vec<OsString>) {
             wait_hint: Duration::ZERO,
             process_id: None,
         };
-        let _ = handle.set_service_status(status(ServiceState::Running, 0));
+        let mut starting = status(ServiceState::StartPending, 0);
+        starting.wait_hint = Duration::from_secs(30);
+        starting.checkpoint = 1;
+        let _ = handle.set_service_status(starting);
         let result = std::env::args_os()
             .nth(2)
             .context("Не указан каталог службы")
             .map(PathBuf::from)
             .and_then(|root| {
-                let result = collect(&root, recv);
+                let result = collect(&root, recv, || {
+                    handle.set_service_status(status(ServiceState::Running, 0))?;
+                    Ok(())
+                });
                 if let Err(error) = &result {
                     let _ = fs::write(root.join("Runtime/service-error.txt"), format!("{error:#}"));
                 }

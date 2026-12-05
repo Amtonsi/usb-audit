@@ -1,86 +1,218 @@
 ﻿#requires -Version 5.1
 #requires -RunAsAdministrator
 [CmdletBinding()]
-param([ValidateSet('Install','Remove','Archive','Export','ReportActive','ReportArchive','Import')][string]$Action='Install',
-      [string]$Binary=(Join-Path $PSScriptRoot 'target\release\usb-audit.exe'),
-      [string]$ReportReader,[string[]]$DestinationFolder,[string]$Path,[string]$ArchiveName)
+param([ValidateSet('Install','Remove','Archive','DeleteArchive','Export','ReportActive','ReportArchive','Import')][string]$Action='Install',
+      [string]$Binary,[string]$InstallDir,[switch]$DesktopShortcut,
+      [string]$ReportReader,[string]$ManagerAccount,[string[]]$DestinationFolder,[string]$Path,[string]$ArchiveName)
 $ErrorActionPreference='Stop'
 $name='UsbAuditRust'
-$base=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'USB-Audit-Rust'
-$data=Join-Path $base 'Data'
-$exe=Join-Path $base 'usb-audit.exe'
-$image='"'+$exe+'" --service "'+$data+'"'
-$service=Get-CimInstance Win32_Service -Filter "Name='UsbAuditRust'"
-if ($Action -in 'Archive','Export','ReportActive','ReportArchive','Import') {
-    if (!$service -or $service.PathName -cne $image) {throw 'Служба с ожидаемым путём отсутствует.'}
-    $argsList=@()
-    switch ($Action) {
-        'Archive' {$argsList=@('archive',$data)}
-        'Export' {$argsList=@('export',$data,$Path)}
-        'Import' {$argsList=@('import',$data,$Path)}
-        'ReportActive' {$argsList=@('report-active',$data,$Path)}
-        'ReportArchive' {$argsList=@('report-archive',$data,$Path,$ArchiveName)}
+$pf=[Environment]::GetFolderPath('ProgramFiles')
+function Assert-ProtectedPath([string]$Target) {
+    $full=[IO.Path]::GetFullPath($Target).TrimEnd('\')
+    $prefix=$pf+'\'
+    if (!$full.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase) -or
+        $full.Substring($prefix.Length) -match '[:*?"<>|]|(?:^|\\)[^\\]*[ .](?:\\|$)') {
+        throw 'Выберите отдельную папку внутри Program Files.'
     }
-    if ($Action -ne 'Archive' -and !$Path) {throw 'Требуется параметр -Path.'}
-    if ($Action -eq 'ReportArchive' -and !$ArchiveName) {throw 'Требуется параметр -ArchiveName.'}
-    $restart=$service.State -eq 'Running'
-    if ($restart) {Stop-Service $name}
-    try { & $exe @argsList; if($LASTEXITCODE){throw "USB-Audit: $LASTEXITCODE"} }
-    finally {if ($restart) {Start-Service $name}}
-    return
-}
-if ($Action -eq 'Remove') {
-    if ($service) {
-        if ($service.PathName -cne $image) { throw 'Путь службы отличается от ожидаемого.' }
-        Stop-Service $name
-        & "$env:SystemRoot\System32\sc.exe" delete $name
-        if ($LASTEXITCODE) { throw "sc delete: $LASTEXITCODE" }
+    $trusted=@('S-1-5-18','S-1-5-32-544','S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')
+    $part=$full
+    while ($part -ne $pf) {
+        $item=$null
+        try {$item=Get-Item -LiteralPath $part -Force -ErrorAction Stop}
+        catch [System.Management.Automation.ItemNotFoundException] {}
+        if ($item) {
+            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                throw "Защищённый путь содержит файловую ссылку: $part"
+            }
+            $security=Get-Acl -LiteralPath $part
+            if($security.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $trusted){
+                throw "Владелец защищённого пути должен быть SYSTEM, TrustedInstaller или группой администраторов: $part"
+            }
+            foreach ($rule in $security.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])) {
+                if ($rule.AccessControlType -eq 'Allow' -and ($rule.FileSystemRights.value__ -band 0xd0156) -and
+                    ($rule.IdentityReference.Value -notin $trusted -and $rule.IdentityReference.Value -ne 'S-1-3-0')) {
+                    throw "Путь доступен для записи обычным пользователям: $part"
+                }
+            }
+        }
+        $part=Split-Path $part -Parent
     }
-    return
 }
-if ($service -or (Test-Path -LiteralPath $base)) { throw 'Установка требует свободного каталога и имени службы.' }
-$source=Get-Item -LiteralPath $Binary
-if ($ReportReader) {
-    $readerSid=([Security.Principal.NTAccount]$ReportReader).Translate([Security.Principal.SecurityIdentifier])
-}
-# Родитель Program Files защищён. Закрываем наследование до размещения кода и журналов.
-[void][IO.Directory]::CreateDirectory($base)
-$acl=Get-Acl -LiteralPath $base
-$acl.SetAccessRuleProtection($true,$false)
-foreach ($id in 'S-1-5-18','S-1-5-32-544') {
-    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
-        [Security.Principal.SecurityIdentifier]$id,'FullControl','ContainerInherit,ObjectInherit','None','Allow'))
-}
-Set-Acl -LiteralPath $base -AclObject $acl
-foreach ($leaf in 'Runtime','Reports','Archive') { [void][IO.Directory]::CreateDirectory((Join-Path $data $leaf)) }
-# Record successful and denied modification requests on this private archive directory.
-$folder=Join-Path $data 'Archive'
-$archiveAcl=Get-Acl -LiteralPath $folder -Audit
-$archiveAcl.AddAuditRule([Security.AccessControl.FileSystemAuditRule]::new(
-    [Security.Principal.SecurityIdentifier]'S-1-1-0',[Security.AccessControl.FileSystemRights]0xd0156,
-    'ContainerInherit,ObjectInherit','None','Success,Failure'))
-Set-Acl -LiteralPath $folder -AclObject $archiveAcl
-if ($readerSid) {
+
+$mutex=[Threading.Mutex]::new($false,'Global\UsbAuditRustMaintenance')
+$hasLock=$false
+try {
+    try {$hasLock=$mutex.WaitOne(0)} catch [Threading.AbandonedMutexException] {$hasLock=$true}
+    if(!$hasLock){throw 'Уже выполняется другая операция USB-Audit. Дождитесь её завершения.'}
+    $legacy=Join-Path $pf 'USB-Audit-Rust'
+    $key='HKLM:\SOFTWARE\UsbAuditRustSetup'
+    $config=Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue
+    $base=if($config.InstallDir){$config.InstallDir}elseif($InstallDir){[IO.Path]::GetFullPath($InstallDir).TrimEnd('\')}else{$legacy}
+    $data=if($config.DataDir){$config.DataDir}elseif(Test-Path -LiteralPath (Join-Path $legacy 'Data')){Join-Path $legacy 'Data'}else{Join-Path $base 'Data'}
+    Assert-ProtectedPath $base
+    Assert-ProtectedPath $data
+    if($base.Equals($data,[StringComparison]::OrdinalIgnoreCase) -or $base.StartsWith($data+'\',[StringComparison]::OrdinalIgnoreCase)) {
+        throw 'Папка программы должна находиться вне каталога истории.'
+    }
+    foreach($leaf in 'Runtime','Reports','Archive','journal.redb','destinations.json','denial-sources.json') {
+        Assert-ProtectedPath (Join-Path $data $leaf)
+    }
+    foreach($file in 'Inventory.ps1','KernelFileTrace.cs','KernelTransferMatcher.cs','TraceObserver.cs'){
+        Assert-ProtectedPath (Join-Path (Join-Path $data 'Runtime') $file)
+    }
+    $link=Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'USB-Audit — просмотр журнала.lnk'
+    $desktop=Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) 'USB-Audit.lnk'
+    $exe=Join-Path $base 'usb-audit.exe'
+    $image='"'+$exe+'" --service "'+$data+'"'
+    $service=Get-CimInstance Win32_Service -Filter "Name='UsbAuditRust'"
+    $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
+    if($Action -eq 'DeleteArchive' -and !$config.ManagerSid){throw 'Для удаления архива требуется установленная версия с назначенным администратором.'}
+    if($Action -in 'Remove','DeleteArchive' -and $config.ManagerSid -and $config.ManagerSid -ne $identity.User.Value) {
+        throw 'Действие доступно только администратору, выбранному при установке.'
+    }
+    if ($Action -in 'Archive','DeleteArchive','Export','ReportActive','ReportArchive','Import') {
+        if (!$service -or $service.PathName -cne $image) {throw 'Служба с ожидаемым путём отсутствует.'}
+        $argsList=@()
+        switch ($Action) {
+            'Archive' {$argsList=@('archive',$data)}
+            'DeleteArchive' {$argsList=@('delete-archive',$data,$ArchiveName,$identity.Name)}
+            'Export' {$argsList=@('export',$data,$Path)}
+            'Import' {$argsList=@('import',$data,$Path)}
+            'ReportActive' {$argsList=@('report-active',$data,$Path)}
+            'ReportArchive' {$argsList=@('report-archive',$data,$Path,$ArchiveName)}
+        }
+        if ($Action -notin 'Archive','DeleteArchive' -and !$Path) {throw 'Требуется параметр -Path.'}
+        if ($Action -in 'ReportArchive','DeleteArchive' -and !$ArchiveName) {throw 'Требуется параметр -ArchiveName.'}
+        $restart=$service.State -eq 'Running'
+        if ($restart) {Stop-Service $name}
+        try { & $exe @argsList; if($LASTEXITCODE){throw "USB-Audit: $LASTEXITCODE"} }
+        finally {if ($restart) {Start-Service $name}}
+        return
+    }
+    if ($Action -eq 'Remove') {
+        $viewerPath=Join-Path $base 'USB-Audit-Reader.exe'
+        if(Get-Process -Name 'USB-Audit-Reader' -ErrorAction SilentlyContinue | Where-Object {$_.Path -eq $viewerPath}){throw 'Закройте окно просмотра USB-Audit и повторите удаление.'}
+        if ($service) {
+            if ($service.PathName -cne $image) { throw 'Путь службы отличается от ожидаемого.' }
+            Stop-Service $name
+            & "$env:SystemRoot\System32\sc.exe" delete $name
+            if ($LASTEXITCODE) { throw "sc delete: $LASTEXITCODE" }
+        }
+        foreach($shortcutPath in @($desktop,$link)){
+            if(Test-Path -LiteralPath $shortcutPath){
+                $shortcut=(New-Object -ComObject WScript.Shell).CreateShortcut($shortcutPath)
+                if($shortcut.TargetPath -eq (Join-Path $base 'USB-Audit-Reader.exe')){Remove-Item -LiteralPath $shortcutPath}
+            }
+        }
+        foreach($leaf in 'usb-audit.exe','USB-Audit-Reader.exe','Guide.txt','USB-Audit-Guide.html'){
+            $file=Join-Path $base $leaf
+            if(Test-Path -LiteralPath $file){Remove-Item -LiteralPath $file}
+        }
+        if($config.InstallDir){Remove-ItemProperty -LiteralPath $key -Name InstallDir}
+        if($config.ManagerSid){Remove-ItemProperty -LiteralPath $key -Name ManagerSid}
+        return
+    }
+    if ($service -and $service.PathName -cne $image) { throw 'Имя UsbAuditRust занято другой службой.' }
+    if(!$Binary){$Binary=Join-Path $PSScriptRoot 'usb-audit.exe'}
+    $source=Get-Item -LiteralPath $Binary
+    $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
+    $managerSid=$identity.User
+    if($ManagerAccount){
+        $requestedManager=([Security.Principal.NTAccount]$ManagerAccount).Translate([Security.Principal.SecurityIdentifier])
+        if(!$managerSid.Equals($requestedManager)){
+            throw 'Установку должен подтвердить выбранный администратор. Используйте его учётную запись в запросе Windows.'
+        }
+    }
+    if ($ReportReader) {
+        $readerSid=([Security.Principal.NTAccount]$ReportReader).Translate([Security.Principal.SecurityIdentifier])
+    }
+    if($service -or $config.InstallDir){throw 'Сначала удалите установленную копию через мастер.'}
+    if(Test-Path -LiteralPath $base){
+        $contents=@(Get-ChildItem -LiteralPath $base -Force)
+        if($contents.Count -and !$config.DataDir -and $base -ne $legacy){throw 'Выберите пустую папку для новой установки.'}
+        if(@($contents | Where-Object {$_.Name -ne 'Data' -or $_.FullName -ne $data}).Count){throw 'Выберите пустую папку или удалите предыдущую установку через мастер.'}
+    }
+    if($DesktopShortcut -and (Test-Path -LiteralPath $desktop)){throw 'На рабочем столе уже есть ярлык USB-Audit. Снимите отметку о создании ярлыка или переименуйте существующий ярлык.'}
+    if ($DestinationFolder) {
+        $folders=@(foreach($f in $DestinationFolder){
+            $resolved=Get-Item -LiteralPath $f
+            if(!$resolved.PSIsContainer -or $resolved.FullName -notmatch '^[A-Za-z]:\\.+' -or $resolved.Attributes -band [IO.FileAttributes]::ReparsePoint){throw "Недопустимая локальная папка: $f"}
+            @{path=$resolved.FullName}
+        })
+    }
+    # Записываем путь перед изменениями, чтобы мастер мог удалить частично установленную копию.
+    [void](New-Item -Path $key -Force)
+    Set-ItemProperty -LiteralPath $key -Name DataDir -Value $data
+    Set-ItemProperty -LiteralPath $key -Name ManagerSid -Value $managerSid.Value
+    Set-ItemProperty -LiteralPath $key -Name InstallDir -Value $base
+    # Родитель Program Files защищён. Закрываем наследование до размещения кода и журналов.
+    [void][IO.Directory]::CreateDirectory($base)
+    $acl=Get-Acl -LiteralPath $base
+    $acl.SetAccessRuleProtection($true,$false)
+    $acl.SetOwner([Security.Principal.SecurityIdentifier]'S-1-5-32-544')
+    foreach ($id in 'S-1-5-18','S-1-5-32-544') {
+        $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+            [Security.Principal.SecurityIdentifier]$id,'FullControl','ContainerInherit,ObjectInherit','None','Allow'))
+    }
+    Set-Acl -LiteralPath $base -AclObject $acl
+    foreach ($leaf in 'Runtime','Reports','Archive') { [void][IO.Directory]::CreateDirectory((Join-Path $data $leaf)) }
+    # Record successful and denied modification requests on this private archive directory.
+    $folder=Join-Path $data 'Archive'
+    $archiveAcl=Get-Acl -LiteralPath $folder -Audit
+    # Храним архивы под отдельным списком прав. Просмотр выполняется через HTML.
+    $archiveAcl.SetAccessRuleProtection($true,$false)
+    foreach($ace in $archiveAcl.GetAccessRules($true,$false,[Security.Principal.SecurityIdentifier])){
+        $archiveAcl.RemoveAccessRuleSpecific($ace)
+    }
+    foreach($sid in 'S-1-5-18','S-1-5-32-544'){
+        $archiveAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+            [Security.Principal.SecurityIdentifier]$sid,'FullControl','ContainerInherit,ObjectInherit','None','Allow'))
+    }
+    $archiveAcl.AddAuditRule([Security.AccessControl.FileSystemAuditRule]::new(
+        [Security.Principal.SecurityIdentifier]'S-1-1-0',[Security.AccessControl.FileSystemRights]0xd0156,
+        'ContainerInherit,ObjectInherit','None','Success,Failure'))
+    Set-Acl -LiteralPath $folder -AclObject $archiveAcl
     $reports=Join-Path $data 'Reports'
     $acl=Get-Acl -LiteralPath $reports
-    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
-        $readerSid,'ReadAndExecute','ContainerInherit,ObjectInherit','None','Allow'))
+    foreach($rule in $acl.GetAccessRules($true,$false,[Security.Principal.SecurityIdentifier])){
+        if($rule.IdentityReference.Value -notin 'S-1-5-18','S-1-5-32-544'){$acl.RemoveAccessRuleSpecific($rule)}
+    }
+    if($readerSid){$acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($readerSid,'ReadAndExecute','ContainerInherit,ObjectInherit','None','Allow'))}
     Set-Acl -LiteralPath $reports -AclObject $acl
+    if ($DestinationFolder) {
+        @{format='usb-destinations-v1';folders=$folders} | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $data 'destinations.json') -Encoding UTF8
+    }
+    Copy-Item -LiteralPath $source.FullName -Destination $exe
+    if ($readerSid) {
+        $exeAcl=Get-Acl -LiteralPath $exe
+        $exeAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($readerSid,'ReadAndExecute','Allow'))
+        Set-Acl -LiteralPath $exe -AclObject $exeAcl
+    }
+    $viewer=Join-Path $PSScriptRoot 'USB-Audit-Reader.exe'
+    if(Test-Path -LiteralPath $viewer){
+        $target=Join-Path $base 'USB-Audit-Reader.exe'
+        Copy-Item -LiteralPath $viewer -Destination $target
+        Set-Acl -LiteralPath $target -AclObject (Get-Acl -LiteralPath $exe)
+        foreach($file in 'Inventory.ps1','KernelFileTrace.cs','KernelTransferMatcher.cs','TraceObserver.cs'){
+        Assert-ProtectedPath (Join-Path (Join-Path $data 'Runtime') $file)
+    }
+    $link=Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'USB-Audit — просмотр журнала.lnk'
+        $shortcut=(New-Object -ComObject WScript.Shell).CreateShortcut($link)
+        $shortcut.Arguments='"'+(Join-Path $data 'Reports\USB-Audit.html')+'"'
+        $shortcut.TargetPath=$target
+        $shortcut.Save()
+        if($DesktopShortcut){Copy-Item -LiteralPath $link -Destination $desktop}
+        $guide=Join-Path $PSScriptRoot 'USB-Audit-Guide.html'
+        if(Test-Path -LiteralPath $guide){
+            $installedGuide=Join-Path $base 'USB-Audit-Guide.html'
+            Copy-Item -LiteralPath $guide -Destination $installedGuide
+            Set-Acl -LiteralPath $installedGuide -AclObject (Get-Acl -LiteralPath $exe)
+        }
+    }
+    New-Service -Name $name -BinaryPathName $image -DisplayName 'USB-Audit (Rust)' -StartupType Automatic | Out-Null
+    Start-Service $name
+    Get-Service $name
+} finally {
+    if($hasLock){$mutex.ReleaseMutex()}
+    $mutex.Dispose()
 }
-if ($DestinationFolder) {
-    $folders=@(foreach($f in $DestinationFolder){
-        $resolved=Get-Item -LiteralPath $f
-        if(!$resolved.PSIsContainer -or $resolved.FullName -notmatch '^[A-Za-z]:\\.+' -or $resolved.Attributes -band [IO.FileAttributes]::ReparsePoint){throw "Недопустимая локальная папка: $f"}
-        @{path=$resolved.FullName}
-    })
-    @{format='usb-destinations-v1';folders=$folders} | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $data 'destinations.json') -Encoding UTF8
-}
-Copy-Item -LiteralPath $source.FullName -Destination $exe
-if ($readerSid) {
-    $exeAcl=Get-Acl -LiteralPath $exe
-    $exeAcl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($readerSid,'ReadAndExecute','Allow'))
-    Set-Acl -LiteralPath $exe -AclObject $exeAcl
-}
-New-Service -Name $name -BinaryPathName $image -DisplayName 'USB-Audit (Rust)' -StartupType Automatic | Out-Null
-Start-Service $name
-Get-Service $name

@@ -79,11 +79,23 @@ fn main() -> Result<()> {
         if args.next().is_some() {
             bail!("archive DIRECTORY")
         }
+        if !root.join("journal.redb").is_file(){bail!("База журнала не найдена")}
         let store = store::Store::open(&root.join("journal.redb"))?;
         let archives = root.join("Archive");
         store.recover_archives(&archives)?;
         let (name, count) = store.archive(&archives)?;
         println!("{name} rows={count}");
+        return Ok(());
+    }
+    if command == "delete-archive" {
+        let name = args.next().and_then(|value| value.into_string().ok()).context("Укажите имя архива")?;
+        let actor = args.next().and_then(|value| value.into_string().ok()).context("Укажите учётную запись операции")?;
+        if args.next().is_some() || actor.trim().is_empty() || !root.join("journal.redb").is_file() {
+            bail!("Требуются каталог базы, имя архива и учётная запись");
+        }
+        let store = store::Store::open(&root.join("journal.redb"))?;
+        let removed = store.delete_archive(&root.join("Archive"), &name, &actor)?;
+        println!("deleted rows={removed}");
         return Ok(());
     }
     let path = match args.next() {
@@ -107,6 +119,9 @@ fn main() -> Result<()> {
     {
         bail!("Неверная команда");
     }
+    if command!="import" && !root.join("journal.redb").is_file(){bail!("База журнала не найдена")}
+    if command=="import" && !path.is_file(){bail!("Исходный файл отсутствует")}
+    if archive.as_deref().is_some_and(|name|name.trim().is_empty()){bail!("Пустое имя архива")}
     fs::create_dir_all(root.join("Runtime"))?;
     let store = store::Store::open(&root.join("journal.redb"))?;
     match command.to_str() {

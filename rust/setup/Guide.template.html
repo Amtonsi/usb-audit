@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline'">
+<title>USB-Audit · Руководство и листинг</title>
+<style>
+:root{--ink:#111;--graphite:#272b2d;--yellow:#f4ce20;--line:#c8c8c8}
+*{box-sizing:border-box}html{background:#dedede;color:var(--ink);font:16px/1.55 Inter,"Segoe UI",Arial,sans-serif}body{margin:0}
+a{color:inherit;text-underline-offset:.18em}a:focus-visible,summary:focus-visible{outline:3px solid #806800;outline-offset:4px}
+.top{background:#111;color:white;border-bottom:5px solid var(--yellow);display:flex;justify-content:space-between;gap:1rem;padding:.75rem max(1rem,calc((100% - 68rem)/2))}
+.top nav{display:flex;gap:1.2rem;flex-wrap:wrap}main{max-width:72rem;margin:2rem auto;padding:0 1rem}
+.cover,.contents,.chapter{margin-bottom:2rem}.cover{min-height:29rem;background:#fff;padding:2rem;display:grid}
+.cover-frame{display:grid;grid-template-columns:minmax(0,1fr) minmax(17rem,46%);align-items:center;border:2px solid #111;padding:clamp(1.3rem,4vw,3.7rem);gap:1.8rem}
+.cover-mark{font:800 clamp(2rem,13vw,9rem)/1 "Arial Narrow","Segoe UI",sans-serif;letter-spacing:-.095em;color:var(--graphite)}
+.cover-title{background:var(--yellow);border-left:8px solid #111;padding:2.5rem 1.5rem}
+.cover h1{font:850 clamp(2rem,6vw,4.2rem)/1 "Arial Narrow","Segoe UI",sans-serif;letter-spacing:-.06em;margin:.7rem 0}
+.cover p{margin:.5rem 0 0}.edition-label,.chapter-head small{font-size:.8rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase}
+.contents,.chapter-head{background:var(--graphite);color:white}.contents{padding:2rem}.contents-inner{border:2px solid var(--yellow);padding:clamp(1rem,4vw,3.2rem)}
+.contents h2,.chapter h2{font-size:clamp(1.8rem,4.5vw,3.6rem);line-height:1.07;letter-spacing:-.045em;margin:.4rem 0}
+.contents ol{list-style:none;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 2rem}
+.contents li{border-bottom:1px solid #828282}.contents li a{display:flex;gap:.7rem;padding:.8rem 0;text-decoration:none}.contents span,.chapter-head small{color:var(--yellow)}
+.chapter{background:white}.chapter-head{border-left:14px solid var(--yellow);padding:1.8rem clamp(1.2rem,4vw,3.4rem)}
+.body{padding:clamp(1.3rem,4vw,3.4rem)}.body>p:first-child{margin-top:0}h3{line-height:1.24;margin:1.6em 0 .5em}.body details h3{margin:0}
+.note{background:#f2f2f2;border-left:5px solid var(--yellow);padding:.9rem 1.1rem;margin:1.3rem 0}
+.flow{list-style:none;padding:0;margin:.8rem 0 1.4rem;display:flex;gap:.6rem;flex-wrap:wrap;align-items:center}
+.flow li{padding:.55rem .8rem;background:#f2f2f2;border:1px solid var(--line);font-weight:650}.flow li+li::before{content:"→";color:#565656;margin-right:.55rem}
+table{width:100%;border-collapse:collapse;margin:1rem 0;text-align:left}th,td{border-bottom:1px solid var(--line);padding:.65rem;vertical-align:top}th{background:#f2f2f2}
+code,pre{font: .88rem/1.45 Consolas,"Courier New",monospace}pre{padding:1rem;background:#f2f2f2;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}p code,td code{overflow-wrap:anywhere}
+.test-card{margin:1.7rem 0 2.15rem;padding-bottom:1rem;border-bottom:1px solid var(--line)}.test-card h3{margin:0;border-left:5px solid var(--yellow);padding-left:.7rem;font-size:clamp(1.25rem,2.8vw,1.9rem)}.test-card th{width:23%;min-width:8rem}.test-badge{display:inline-block;background:var(--yellow);padding:.04rem .45rem;font-weight:800}.test-badge.history{background:#dedede}.test-proof{margin:.85rem 0 .3rem}details{border-bottom:1px solid var(--line);padding:.65rem 0}summary{cursor:pointer;font-weight:650;overflow-wrap:anywhere}footer{padding:1.5rem;background:var(--graphite);color:#fff;border-top:5px solid var(--yellow)}
+@media(max-width:650px){.cover{min-height:auto;padding:.9rem}.cover-frame,.contents ol{grid-template-columns:1fr}.cover-mark{font-size:3rem}.cover-title{padding:1.4rem}.top{flex-wrap:wrap}main{padding:0 .6rem}}
+@media print{html{background:white}.top{display:none}main{max-width:none;margin:0;padding:0}.chapter{break-before:page}.cover{min-height:auto}pre{font-size:8pt}}
+</style>
+</head>
+<body>
+<header class="top"><strong>USB-Audit</strong><nav aria-label="Навигация"><a href="#contents">Содержание</a><a href="#install">Установка</a><a href="#listing">Листинг</a><a href="https://github.com/Amtonsi">GitHub</a></nav></header>
+<main>
+<section class="cover" aria-labelledby="cover-title"><div class="cover-frame"><div class="cover-mark" aria-hidden="true">USB</div><div class="cover-title"><div class="edition-label">Windows 10 и 11 x64</div><h1 id="cover-title">USB-Audit</h1><p>Руководство и исходный код</p><p>2.0.0-alpha.2 · Amtonsi</p></div></div></section>
+<section id="contents" class="contents"><div class="contents-inner"><h2>Содержание</h2><nav aria-label="Главы"><ol>
+<li><a href="#architecture"><span>01</span>Назначение, Rust и алгоритм</a></li><li><a href="#install"><span>02</span>Установка и первый запуск</a></li>
+<li><a href="#report"><span>03</span>Журнал и файловые операции</a></li><li><a href="#tests"><span>04</span>Тестирование и диагностика</a></li>
+<li><a href="#archives"><span>05</span>Архивы и права доступа</a></li><li><a href="#remove"><span>06</span>Удаление и повторная установка</a></li>
+<li><a href="#build"><span>07</span>Сборка из исходников</a></li><li><a href="#changes"><span>08</span>Реестр исправлений</a></li>
+<li><a href="#listing"><span>09</span>Полный листинг</a></li><li><a href="#license"><span>10</span>Лицензия MIT</a></li>
+</ol></nav></div></section>
+
+<section class="chapter" id="architecture"><header class="chapter-head"><small>Глава 01</small><h2>Назначение, Rust и алгоритм</h2></header><div class="body">
+<p>USB-Audit ведёт учёт подключений съёмных накопителей на одном локальном АРМ, привязывает файловые события к сеансам подключения и формирует HTML-журнал. Сбор работает автономно, без сети и интерактивного входа пользователя.</p>
+<h3>Почему Rust</h3>
+<ul><li>Сборщик поставляется как собственный EXE службы Windows. Сбор запускается автоматически при загрузке компьютера.</li><li>В безопасном коде Rust компилятор проверяет правила владения памятью. Вызовы Windows API проверяются отдельно.</li><li>События и позиция чтения сохраняются вместе в транзакционной базе. После штатного перезапуска сборщик продолжает с сохранённой позиции.</li><li>Служба освобождает из рабочего состояния старые закрытые сеансы после обработки очереди Security. Записи прежних сеансов остаются в базе и HTML. Для поздних событий предусмотрено окно в сутки. Если привязка к старому сеансу уже недоступна, запись показывает это явно.</li><li>Сборщик сопоставляет диск, том и интервал подключения. Повторное назначение буквы другому носителю не меняет идентификатор предыдущего сеанса.</li></ul>
+<p>В установщике и просмотрщике используется C#. Для отдельных операций и генерации HTML используются компоненты PowerShell. Расход памяти, размер журнала и скорость зависят от нагрузки. Rust позволяет управлять ресурсами ядра без сборщика мусора в самом сборщике. Память, занятая дочерним PowerShell при построении больших отчётов, учитывается отдельно. Сравнительных замеров производительности с версией 1.3.8 пока нет.</p>
+<h3>Путь события до журнала</h3><ol class="flow"><li>Запуск службы</li><li>Диск и том</li><li>Чтение Windows Event Log</li><li>Связь с сеансом</li><li>Запись в базу</li><li>HTML</li></ol>
+<h3>Операции с архивом</h3><ol class="flow"><li>Проверка доступа Windows</li><li>Событие аудита</li><li>Привязка к архиву</li><li>Запись в журнал</li></ol>
+</div></section>
+
+<section class="chapter" id="install"><header class="chapter-head"><small>Глава 02</small><h2>Установка и первый запуск</h2></header><div class="body"><ol>
+<li>Откройте <code>USB-Audit-Installer.exe</code>. Кнопка «Руководство» доступна в мастере.</li>
+<li>Нажмите «Выбрать…» рядом с полем администратора. Выберите конкретную учётную запись Windows с правами администратора.</li>
+<li>Кнопкой «Выбрать…» рядом с полем читателя укажите пользователя или группу, которым разрешён просмотр HTML. Имя можно ввести вручную.</li>
+<li>Выберите отдельную папку внутри <code>Program Files</code>. Для ярлыка оставьте соответствующую отметку. Ярлык создаётся на рабочем столе пользователя, открывшего мастер, в том числе при перенаправлении папки в OneDrive.</li>
+<li>Нажмите «Установить» и подтвердите запрос Windows выбранной учётной записью администратора. Мастер сверит SID подтверждающей учётной записи.</li>
+<li>Дождитесь запуска службы. Откройте ярлык на рабочем столе или «USB-Audit — просмотр журнала» в меню «Пуск».</li></ol>
+<div class="note">Для обслуживания через исходный сценарий <code>Manage-Service.ps1</code> требуется Windows PowerShell x64 с повышенными правами. Каталоги приёма для сопоставления переноса с USB можно задать параметром <code>-DestinationFolder</code> при установке через этот сценарий.</div>
+</div></section>
+
+<section class="chapter" id="report"><header class="chapter-head"><small>Глава 03</small><h2>Журнал и файловые операции</h2></header><div class="body">
+<p>Откройте текущий HTML через «Открыть журнал». Выберите «Архивы…» для просмотра закрытого периода. «Сохранить копию…» создаёт отдельный HTML для просмотра или передачи.</p>
+<table><thead><tr><th>Что показано</th><th>Как читать</th></tr></thead><tbody>
+<tr><td>Подключение</td><td>Проверьте время, идентификатор устройства, VID/PID и аппаратный серийный номер, если Windows его предоставила.</td></tr>
+<tr><td>Чтение и запись</td><td>Проверьте путь, учётную запись, процесс и исходное событие Windows, когда эти поля доступны.</td></tr>
+<tr><td>Перенос</td><td>При наличии совпавших событий отображаются направление и известные пути. Чтение означает обращение к файлу. Подтверждение переноса зависит от дополнительных событий.</td></tr>
+<tr><td>Удаление</td><td>Использование права DELETE означает использование права. Исчезновение имени в каталоге фиксируется отдельным уведомлением.</td></tr>
+<tr><td>Отказ доступа к СНИ</td><td>Запись «Доступ к СНИ запрещён» появляется при обнаружении признаков отказа Windows. Набор событий зависит от способа блокировки.</td></tr>
+</tbody></table>
+<p>При потере части исходных событий журнал отмечает разрыв. Сохранённый HTML отражает момент создания копии.</p>
+</div></section>
+
+<section class="chapter" id="tests"><header class="chapter-head"><small>Глава 04</small><h2>Тестирование и диагностика</h2></header><div class="body">
+<ol><li>Проверьте установку, запуск <code>UsbAuditRust</code> и открытие отчёта с ярлыка.</li><li>Подключите тестовый СНИ. Создайте контрольный файл, прочитайте его, запишите и удалите тестовую копию. Сверьте имя файла и сеанс в отчёте.</li><li>Проверьте отдельные сеансы при повторном подключении, включая изменение буквы. Для двух носителей сверяйте идентификатор каждого.</li><li>Проверьте перенос с USB и на USB, в том числе пустой файл, одноимённые файлы и пути с кириллицей.</li><li>Проверьте отказ в изменении архивного файла из-под читателя. При настроенном аудите проверьте событие в Security и HTML.</li></ol>
+<p>Если носитель виден, а подробностей о файле нет, проверьте время обновления HTML, настройки аудита сменных носителей и состояние службы. Ошибки генерации отчёта хранятся в <code>Data\Runtime</code>. Отказы чистой установки и изменения политик проверяйте в тестовой среде.</p>
+</div></section>
+
+<section class="chapter" id="archives"><header class="chapter-head"><small>Глава 05</small><h2>Архивы и права доступа</h2></header><div class="body">
+<table><thead><tr><th>Роль</th><th>Доступ</th></tr></thead><tbody>
+<tr><td>Читатель</td><td>Открывает HTML и сохраняет копии. Обычная учётная запись не имеет прямого доступа к архивным файлам и базе.</td></tr>
+<tr><td>Служба SYSTEM</td><td>Записывает события и формирует отчёты.</td></tr>
+<tr><td>Локальные администраторы</td><td>Обслуживают базу и архивы с повышенными правами. Штатное удаление программы дополнительно сверяет SID ответственного.</td></tr>
+</tbody></table>
+<p>Архивная папка имеет отдельный список прав. Аудит успешных и отклонённых попыток записи, удаления и изменения прав опирается на события Windows 4656 и 4663. Для их появления включите аудит файловой системы в Windows.</p>
+<h3>Удаление закрытого архива</h3><ol><li>Откройте установщик и нажмите «Удалить архив…».</li><li>Подтвердите запрос Windows учётной записью администратора, выбранного при установке.</li><li>Выберите один архив, нажмите «Удалить архив» и подтвердите действие. Файл и входящие в архив записи удаляются. Активный журнал получает запись с именем архива, учётной записью и количеством удалённых записей.</li></ol><p>Путь к базе и архивам хранится в <code>HKLM\SOFTWARE\UsbAuditRustSetup</code>, значение <code>DataDir</code>. Архивные отчёты формируются из записей базы. При обслуживании создавайте копию базы и архивов.</p>
+<pre class="commands"><code>.\Manage-Service.ps1 -Action Archive
+.\Manage-Service.ps1 -Action DeleteArchive -ArchiveName "&lt;имя архива&gt;"
+.\Manage-Service.ps1 -Action Export -Path C:\Test\usb-events.jsonl
+.\Manage-Service.ps1 -Action ReportArchive -ArchiveName "&lt;имя архива&gt;" -Path C:\Test\archive.html</code></pre>
+</div></section>
+
+<section class="chapter" id="remove"><header class="chapter-head"><small>Глава 06</small><h2>Удаление и повторная установка</h2></header><div class="body"><ol>
+<li>Закройте окно журнала, запустите тот же EXE и нажмите «Удалить ПО».</li>
+<li>Подтвердите действие учётной записью администратора, выбранной при установке.</li>
+<li>Мастер удалит службу, программные файлы и относящийся к этой установке ярлык текущего пользователя. База и архивы останутся в прежней папке данных.</li>
+<li>Чтобы назначить другого ответственного, удалите программу через прежнего ответственного и установите заново.</li></ol>
+<div class="note">При удалении сборки, выпущенной до сохранения SID ответственного, достаточно локального администратора. Системные полномочия администраторов на уровне Windows сохраняются.</div></div></section>
+
+<section class="chapter" id="build"><header class="chapter-head"><small>Глава 07</small><h2>Сборка из исходников</h2></header><div class="body">
+<p>Понадобятся Rust для Windows x64, средства сборки MSVC и Windows PowerShell. Выполните команды из корня проекта. Мастер встраивает службу, просмотрщик, сценарий и HTML-руководство в один файл.</p>
+<pre><code>cargo test --locked --manifest-path rust/Cargo.toml
+cargo build --release --locked --manifest-path rust/Cargo.toml
+.\rust\setup\Build.ps1
+Get-FileHash .\rust\USB-Audit-Installer.exe -Algorithm SHA256</code></pre></div></section>
+
+<section class="chapter" id="changes"><header class="chapter-head"><small>Глава 08</small><h2>Реестр исправлений</h2></header><div class="body">
+<p>Под каждой карточкой доступен автономный протокол. Для ранних выпусков, по которым остались только сведения из прежнего руководства, приложена архивная выписка.</p>
+@@CARDS@@
+<details><summary>Подробная история выпусков 1.0–1.3.8</summary>
+<h3>1.0.0</h3>
+<ul><li>Выпущена первая версия для одного локального АРМ на Windows x64. В журнале появились идентификатор экземпляра СНИ, серийный номер, сеансы подключения и извлечения, файловые обращения и отметки о неизвестных границах сеанса.</li><li>Добавлены отдельные режимы сводки изменений и всех обращений, защищённый журнал NTFS, переносимый HTML-отчёт и обслуживание архивов с подтверждением паролем назначенного администратора.</li><li>Подготовлены единый EXE, руководство с блок-схемами и полный комплект исходников под лицензией MIT. <a href="https://github.com/Amtonsi/usb-audit/tree/v1.0.0">Тег v1.0.0</a></li></ul>
+<h3>1.1.0–1.1.1</h3>
+<ul><li><strong>1.1.0.</strong> Добавлен учёт переноса с СНИ в выбранные локальные папки. Сопоставление использовало события Windows и уведомления папки, при доступе к файлам сверялся SHA-256. В истории появились попытки изменить или удалить архив и результаты обслуживания. Проверено обновление с 1.0.0 с сохранением старого архива. <a href="https://github.com/Amtonsi/usb-audit/tree/v1.1.0">Тег v1.1.0</a></li><li><strong>1.1.1.</strong> Исправлена обработка события 4663 для съёмных томов, когда Windows относит его к категории «Файловая система». Привязка операции проверяется по пути и времени сеанса для обеих категорий аудита. Добавлена проверка этого случая и уточнена настройка папки приёма. <a href="https://github.com/Amtonsi/usb-audit/tree/v1.1.1">Тег v1.1.1</a></li></ul>
+<h3>1.2.2–1.2.5</h3>
+<ul><li><strong>1.2.2.</strong> Добавлены определение исходного пути из локальных папок при копировании на СНИ и единая таблица переноса в обе стороны. Подключены ETW и события Shell-Core 18905. Команды Проводника без подтверждения результата выделены в отчёте. Проверены пустые файлы, копирование с заменой и перемещение.</li><li><strong>1.2.2.</strong> Добавлены автообновление открытого HTML, переход к предыдущему сеансу с операциями и автономная копия отчёта. Скрипт удаления сохраняет итоговый HTML активному читателю. <a href="https://github.com/Amtonsi/usb-audit/tree/v1.2.2">Тег v1.2.2</a></li><li><strong>1.2.5.</strong> Исправлены краткие пропуски опроса томов, запоздавшие подтверждения переноса, повторное использование имени назначения и обработка различающихся имён локальных папок. Обновитель сохраняет последний полный отчёт при ошибке чтения и повторяет публикацию занятой метки обновления.</li><li><strong>1.2.5.</strong> Улучшены повторная установка, обновление и удаление прерванной первой установки. Добавлены проверки установщика, обработки папок назначения и запуска установки из EXE. <a href="https://github.com/Amtonsi/usb-audit/tree/v1.2.5">Тег v1.2.5</a></li></ul>
+<h3>1.3.0–1.3.3</h3>
+<ul><li><strong>1.3.0.</strong> Добавлено событие «Доступ к СНИ запрещён» с временем, идентификатором, серийным номером при наличии и основанием отказа. Реализованы обработка Security 6423, учёт отказа доступа к корню тома и настройка дополнительных каналов событий без привязки к конкретной САЗ. Натурный тест политики Windows прошёл на ноутбуке и в Windows 10 Test. <a href="https://github.com/Amtonsi/usb-audit/tree/v1.3.0">Тег v1.3.0</a></li><li><strong>1.3.1.</strong> Сборщик перешёл на пассивное наблюдение по событиям Windows без открытия корня или файлов СНИ. Успешные просмотры корня и чтение одних атрибутов исключены из журнала программы. На Kingston с NTFS проверены чтение, запись, удаление и оба направления переноса. Сто просмотров корня добавили в журнал программы 0 байт, остальные контрольные операции — около 4,2 КиБ.</li><li><strong>1.3.2.</strong> Повреждённое событие Security пропускается с диагностической отметкой, а оборванная строка журнала установки перестала блокировать проверку готовности. Уточнено сопоставление запоздавших событий ETW с командами Проводника при двух разных источниках и одном назначении.</li><li><strong>1.3.3.</strong> Сохраняется привязка к тому при кратком сбое его опроса. Повторное назначение буквы диска проверяется по сведениям о томе. После очистки журнала «Приложение» восстанавливается сбор событий об архивах. Повреждённая запись XML из источника отказов пропускается, следующие записи обрабатываются.</li></ul>
+<h3>1.3.4</h3>
+<ul><li>Архив публикуется до замены активного журнала. Обновление и удаление восстанавливают промежуточные архивы прежних версий.</li><li>При ошибке обновления до сохранения новой конфигурации восстанавливаются определение задания обслуживания архивов, его права и состояние. Деинсталлятор удаляет известные временные файлы после прерванной установки.</li><li>Обновлены EXE, руководство с 16 полными листингами, скрипт удаления, демонстрационный отчёт и контрольные суммы. Прошли 15 автоматических проверок и самопроверка EXE.</li><li>На ноутбуке прошли оба административных теста. Подтверждены обработка 257 событий и новой записи после очистки тестового журнала, запрет подключения Samsung по политике Windows и возврат доступа. В рабочем журнале подтверждены запись, чтение, удаление и оба направления переноса. При удалении сразу после копирования отдельная строка переноса на СНИ в этом прогоне отсутствовала.</li><li>При замере памяти на ноутбуке выполнены 96 контрольных копирований в каждом направлении. Частная память сборщика достигла 138 МиБ и снизилась до 121 МиБ после нагрузки, обновитель отчёта завершил прогон на 76 МиБ. Дополнительно проверены 32 пересборки HTML, 16 перезагрузок вкладки и 240 созданий и освобождений формы архивов. В этих сценариях устойчивого роста памяти или числа дескрипторов не обнаружено.</li></ul>
+<h3>1.3.5</h3>
+<ul><li>При сопоставлении переноса на СНИ учитывается фактическое время событий чтения и записи. Чтение одноимённого файла после последней записи больше не создаёт ложный перенос на СНИ и не скрывает уже установленный исходник. Запоздавшее событие с более ранней отметкой времени учитывается.</li><li>Перед итоговым HTML при удалении программы сохранённая порция событий записывается в активный журнал. Если журнал занят, деинсталлятор сохраняет установку и контрольную точку для повторной попытки.</li><li>Во вкладке отдельно видно, подтверждает ли сборщик свою работу. Служебная метка обновляется после успешного цикла опроса, чтения Security и сохранения данных. Если метка устарела, отчёт предупреждает об этом даже при работающем автообновлении.</li><li>Добавлены проверки ложной привязки, записи последней порции, ошибки при занятом журнале и восстановления статуса сборщика. Обновлены EXE, руководство, скрипт удаления и контрольные суммы комплекта.</li></ul>
+<h3>1.3.6</h3>
+<ul><li>Отказ на комбинированный запрос чтения и записи корня СНИ помечается как «Доступ к СНИ запрещён» только при подтверждённом отказе в чтении списка файлов. Запрет записи при разрешённом чтении больше не выглядит как блокировка всего носителя.</li><li>Если порядок номеров событий Security отличается от порядка их времени, сборщик сохраняет более поздние события в контрольной точке. Он обрабатывает их после обновления привязки к сеансу СНИ, в том числе после перезапуска. При первом запуске начальная позиция учитывает первое событие в периоде наблюдения.</li><li>Повтор закрытия журнала после публикации архива завершает замену активного файла и сохраняет записи, поступившие после сбоя. Если исходную часть журнала невозможно сверить с архивом, операция сообщает об ошибке и сохраняет данные.</li><li>Добавлены автоматические проверки комбинированного отказа, восстановления событий Security и повторного закрытия архива. Пересобраны EXE, руководство с полными листингами, скрипт удаления, демонстрационный отчёт и контрольные суммы.</li></ul>
+<h3>1.3.7</h3>
+<ul><li>Повторное подключение с новой буквой диска создаёт отдельный сеанс. Переносы, подтверждённые ETW, попадают в историю без ожидания новых событий Security.</li><li>При чтении Security порциями решение о переносе принимается после обработки событий до контрольной границы. При смене журнала сохраняются подтверждённые пары ETW, старые ссылки на номера Security очищаются. При переполнении очереди сохраняются подтверждённые переносы в пределах её лимита.</li><li>Для сопоставления по Security используется чтение, произошедшее до записи или одновременно с ней. Порядок доставки записей может отличаться от их времени.</li><li>Если ротация журнала прервалась после создания архива, удаление сначала завершает смену активного файла. При несовпадении данных архив сохраняется.</li><li>HTML сохраняет доступ к целым строкам по обе стороны повреждённой записи. После успешного обращения к файлу ранее зарегистрированный отказ остаётся в истории этого сеанса.</li></ul>
+<h3>1.3.8</h3>
+<ul><li>Сохранённый журнал можно открыть из EXE после снятия сборщика.</li><li>Кнопка «Сохранить копию…» в главном окне открывает диалог Windows и сохраняет автономный HTML по выбранному пути.</li><li>HTML сообщает, если для просмотра требуется браузер с JavaScript. Кнопка загрузки доступна после открытия отчёта и показывает результат передачи копии браузеру.</li></ul>
+</details></div></section>
+
+<section class="chapter" id="listing"><header class="chapter-head"><small>Глава 09</small><h2>Полный листинг</h2></header><div class="body"><p>Файлы поставляемой программы и сборки. Раскройте нужный файл, чтобы просмотреть исходный код.</p>
+@@LISTING@@
+</div></section>
+<section class="chapter" id="license"><header class="chapter-head"><small>Глава 10</small><h2>Лицензия MIT</h2></header><div class="body"><pre>@@LICENSE@@</pre></div></section>
+<footer>USB-Audit · <a href="https://github.com/Amtonsi">Amtonsi на GitHub</a> · <a href="https://github.com/Amtonsi/usb-audit">Репозиторий USB-Audit</a></footer></main></body></html>

@@ -201,3 +201,76 @@ fn archive_rotation_preserves_counts_and_scope() {
     }
     std::fs::remove_dir_all(root).unwrap();
 }
+
+
+#[test]
+fn prunes_only_old_closed_sessions_while_preserving_deferred_events() {
+    use crate::model::{Anchor, Event, Session, State};
+    use chrono::{Duration, Utc};
+    let now = Utc::now();
+    let old = now - Duration::days(3);
+    let older = old - Duration::days(2);
+    let make_session = |id: &str, verified, closed| Session {
+        id: id.into(),
+        device: crate::model::Device {
+            device_id: id.into(),
+            model: "Test".into(),
+            serial: None,
+            vid: None,
+            pid: None,
+            volumes: vec![],
+        },
+        start: verified,
+        verified,
+        closed,
+    };
+    let mut state = State {
+        sessions: vec![
+            make_session("expired", older, true),
+            make_session("deferred", old, true),
+            make_session("active", older, false),
+            make_session("recent", now, true),
+        ],
+        deferred: vec![Event {
+            anchor: Anchor { number: 1, time: old },
+            id: 4663,
+            task: 0,
+            channel: "Security".into(),
+            provider: String::new(),
+            failure: false,
+            fields: Default::default(),
+        }],
+        ..Default::default()
+    };
+    state.prune_closed_sessions(now, now);
+    assert_eq!(state.sessions.len(), 3);
+    assert!(!state.sessions.iter().any(|s| s.id == "expired"));
+    state.deferred.clear();
+    state.prune_closed_sessions(now, now);
+    let ids: Vec<_> = state.sessions.iter().map(|s| s.id.as_str()).collect();
+    assert_eq!(ids, ["active", "recent"]);
+}
+
+#[test]
+fn delete_archive_erases_selected_rows_and_keeps_audit_and_active_data() {
+    let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    std::fs::create_dir(&root).unwrap();
+    let store = crate::store::Store::open(&root.join("journal.redb")).unwrap();
+    let state = crate::model::State::default();
+    let old = serde_json::json!({"type":"status","time":chrono::Utc::now(),"uid":"in-archive"});
+    let current = serde_json::json!({"type":"status","time":chrono::Utc::now(),"uid":"active"});
+    store.commit(&state, &[old]).unwrap();
+    let dir = root.join("Archive");
+    let (name, _) = store.archive(&dir).unwrap();
+    store.commit(&state, &[current]).unwrap();
+    assert!(store.delete_archive(&dir, "../other.jsonl", "Test").is_err());
+    assert_eq!(store.delete_archive(&dir, &name, "Test").unwrap(), 1);
+    assert!(!dir.join(&name).exists());
+    assert!(store.delete_archive(&dir, &name, "Test").is_err());
+    let export = root.join("after.jsonl");
+    store.export(&export).unwrap();
+    let result = std::fs::read_to_string(export).unwrap();
+    assert!(result.contains("archiveAudit") && result.contains("active") && !result.contains("in-archive"));
+    drop(store);
+    std::fs::remove_dir_all(root).unwrap();
+}

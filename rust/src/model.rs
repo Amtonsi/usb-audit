@@ -102,7 +102,13 @@ impl State {
         rows
     }
 
-    pub fn observe(&mut self, devices: Vec<Device>, now: DateTime<Utc>) -> Vec<Value> {
+    pub fn observe(&mut self, mut devices: Vec<Device>, now: DateTime<Utc>) -> Vec<Value> {
+        fn canonical(d:&mut Device){
+            for v in &mut d.volumes{v.paths.sort();v.paths.dedup();}
+            d.volumes.sort_by(|a,b|(&a.letter,&a.paths).cmp(&(&b.letter,&b.paths)));
+        }
+        for d in &mut devices{canonical(d)}
+        for s in self.sessions.iter_mut().filter(|s|!s.closed){canonical(&mut s.device)}
         let mut rows = Vec::new();
         for session in self.sessions.iter_mut().filter(|s| !s.closed) {
             if devices.contains(&session.device) {
@@ -143,6 +149,17 @@ impl State {
             }
         }
         rows
+    }
+
+    pub fn prune_closed_sessions(&mut self, checkpoint: DateTime<Utc>, now: DateTime<Utc>) {
+        // Keep a margin for out-of-order Windows timestamps and the ETW correlation window.
+        let Some(mut cutoff) = checkpoint.min(now).checked_sub_signed(chrono::Duration::days(1)) else {
+            return;
+        };
+        if let Some(oldest_deferred) = self.deferred.iter().map(|event| event.anchor.time).min() {
+            cutoff = cutoff.min(oldest_deferred);
+        }
+        self.sessions.retain(|session| !session.closed || session.verified >= cutoff);
     }
 
     pub fn owner(&self, path: &str, time: DateTime<Utc>) -> Option<&Session> {
@@ -276,13 +293,15 @@ impl State {
         if mask & 1 != 0 {
             access.push("Чтение данных / списка каталога");
         }
-        if mask & 6 != 0 {
+        if mask & 4 != 0 {access.push("Добавление данных / создание каталога");}
+        if mask & 2 != 0 {
             access.push("Запись данных / создание файла");
         }
         if mask & 32 != 0 {
             access.push("Выполнение / проход по каталогу");
         }
-        if mask & 0x10040 != 0 {
+        if mask & 0x40 != 0 {access.push("Использование права удаления дочернего объекта");}
+        if mask & 0x10000 != 0 {
             access.push("Использование права удаления");
         }
         Some(
