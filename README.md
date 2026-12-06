@@ -1,10 +1,10 @@
 # USB-Audit — журнал USB-носителей в Windows
 
-## Стабильный выпуск 2.0.2
+## Стабильный выпуск 2.0.3
 
 USB-Audit для Windows x64 ведёт локальный журнал съёмных носителей. Сборщик работает как служба Windows на Rust. Единый установщик включает графический просмотрщик, выбор администратора и читателя, управление архивами, опциональную автонастройку аудита Windows и HTML-руководство с листингом и скачиваемыми протоколами.
 
-[Скачать архив 2.0.2](https://github.com/Amtonsi/usb-audit/releases/download/v2.0.2/USB-Audit-Rust-2.0.2-Windows-x64.zip) · [Как установить](rust/README.md) · [HTML-руководство](docs/USB-Audit-Rust-Guide.html) · [Проверки 2.0.2 на ВМ](docs/USB-Audit-Rust-Guide.html#UA-22) · [Протокол проверки на ноутбуке](rust/QA-laptop.md) · [Замеры формирования HTML](rust/QA-report-performance.md) · [Протокол Windows 10](rust/QA-win10-alpha3.md) · [Сравнение с 1.3.8](rust/QA.md)
+[Скачать архив 2.0.3](https://github.com/Amtonsi/usb-audit/releases/download/v2.0.3/USB-Audit-Rust-2.0.3-Windows-x64.zip) · [Как установить](rust/README.md) · [HTML-руководство](docs/USB-Audit-Rust-Guide.html) · [Проверка учётных записей на ВМ](docs/USB-Audit-Rust-Guide.html#UA-23) · [Протокол проверки на ноутбуке](rust/QA-laptop.md) · [Замеры формирования HTML](rust/QA-report-performance.md) · [Протокол Windows 10](rust/QA-win10-alpha3.md) · [Сравнение с 1.3.8](rust/QA.md)
 
 ## Предыдущая версия 1.3.8
 

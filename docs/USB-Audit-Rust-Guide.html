@@ -36,7 +36,7 @@ code,pre{font: .88rem/1.45 Consolas,"Courier New",monospace}pre{padding:1rem;bac
 <body>
 <header class="top"><strong>USB-Audit</strong><nav aria-label="Навигация"><a href="#contents">Содержание</a><a href="#install">Установка</a><a href="#listing">Листинг</a><a href="https://github.com/Amtonsi">GitHub</a></nav></header>
 <main>
-<section class="cover" aria-labelledby="cover-title"><div class="cover-frame"><div class="cover-mark" aria-hidden="true">USB</div><div class="cover-title"><div class="edition-label">Windows 10 и 11 x64</div><h1 id="cover-title">USB-Audit</h1><p>Руководство и исходный код</p><p>2.0.2 · Amtonsi</p></div></div></section>
+<section class="cover" aria-labelledby="cover-title"><div class="cover-frame"><div class="cover-mark" aria-hidden="true">USB</div><div class="cover-title"><div class="edition-label">Windows 10 и 11 x64</div><h1 id="cover-title">USB-Audit</h1><p>Руководство и исходный код</p><p>2.0.3 · Amtonsi</p></div></div></section>
 <section id="contents" class="contents"><div class="contents-inner"><h2>Содержание</h2><nav aria-label="Главы"><ol>
 <li><a href="#architecture"><span>01</span>Назначение, Rust и алгоритм</a></li><li><a href="#install"><span>02</span>Установка и первый запуск</a></li>
 <li><a href="#report"><span>03</span>Журнал и файловые операции</a></li><li><a href="#tests"><span>04</span>Тестирование и диагностика</a></li>
@@ -135,6 +135,7 @@ Get-FileHash .\rust\USB-Audit-Installer.exe -Algorithm SHA256</code></pre></div>
 <article class="test-card" id="UA-20"><h3>UA-20. 2.0.1 &#183; Удаление и восстановление политики аудита</h3><table><tbody><tr><th scope="row">Время</th><td>06.12.2026</td></tr><tr><th scope="row">Среда</th><td>ВМ Windows 10 x64 Test USB, сборка 19042, Windows PowerShell 5.1</td></tr><tr><th scope="row">Выполнение</th><td>Проверить удаление при двух сохранённых подкатегориях аудита. Завершить ранее прерванное удаление, сверить хеш базы, выполнить установку, удаление и повторную установку.</td></tr><tr><th scope="row">Ожидаемое поведение и критерий</th><td>Мастер читает каждую сохранённую подкатегорию отдельно. Удаление завершено, история сохранена, повторная установка запускает службу.</td></tr><tr><th scope="row">Фактический результат</th><td>Прерванное удаление завершено. SHA-256 базы совпал. Штатное удаление и повторная установка прошли. Служба работает от LocalSystem и запускается автоматически.</td></tr><tr><th scope="row">Статус</th><td><span class="test-badge">PASS</span></td></tr></tbody></table><p class="test-proof"><a download="USB-Audit-UA-20.html" href="data:text/html;charset=utf-8;base64,PCFkb2N0eXBlIGh0bWw+PGh0bWwgbGFuZz0icnUiPjxoZWFkPjxtZXRhIGNoYXJzZXQ9InV0Zi04Ij48bWV0YSBuYW1lPSJ2aWV3cG9ydCIgY29udGVudD0id2lkdGg9ZGV2aWNlLXdpZHRoLGluaXRpYWwtc2NhbGU9MSI+PHRpdGxlPtCf0YDQvtGC0L7QutC+0Lsg0L/RgNC+0LLQtdGA0LrQuCDCtyBVQS0yMDwvdGl0bGU+DQo8c3R5bGU+Ym9keXttYXgtd2lkdGg6NTRyZW07bWFyZ2luOjJyZW0gYXV0bztwYWRkaW5nOjAgMS4yNXJlbTtmb250OjE2cHgvMS41NSAiU2Vnb2UgVUkiLEFyaWFsLHNhbnMtc2VyaWY7Y29sb3I6IzE1MTUxNX1oZWFkZXJ7Ym9yZGVyLWJvdHRvbTo0cHggc29saWQgI2Y0Y2UyMH1oMXtmb250LXNpemU6MS42NXJlbTtsaW5lLWhlaWdodDoxLjJ9dGFibGV7Ym9yZGVyLWNvbGxhcHNlOmNvbGxhcHNlO3dpZHRoOjEwMCU7bWFyZ2luOjEuNXJlbSAwfXRoLHRke2JvcmRlci1ib3R0b206MXB4IHNvbGlkICNhYWE7dGV4dC1hbGlnbjpsZWZ0O3BhZGRpbmc6LjVyZW07dmVydGljYWwtYWxpZ246dG9wfXRoe3dpZHRoOjI2JTtiYWNrZ3JvdW5kOiNmMmYyZjJ9LmJvZHl7d2hpdGUtc3BhY2U6cHJlLXdyYXA7b3ZlcmZsb3ctd3JhcDphbnl3aGVyZX1he2NvbG9yOmluaGVyaXR9PC9zdHlsZT48L2hlYWQ+DQo8Ym9keT48aGVhZGVyPjxwPlVTQi1BdWRpdCDCtyDQn9GA0L7RgtC+0LrQvtC7INC/0YDQvtCy0LXRgNC60Lg8L3A+PGgxPlVBLTIwLiAyLjAuMSAmIzE4Mzsg0KPQtNCw0LvQtdC90LjQtSDQuCDQstC+0YHRgdGC0LDQvdC+0LLQu9C10L3QuNC1INC/0L7Qu9C40YLQuNC60Lgg0LDRg9C00LjRgtCwPC9oMT48L2hlYWRlcj48dGFibGU+PHRib2R5Pjx0cj48dGggc2NvcGU9InJvdyI+0JLRgNC10LzRjzwvdGg+PHRkPjA2LjEyLjIwMjY8L3RkPjwvdHI+PHRyPjx0aCBzY29wZT0icm93Ij7QodGA0LXQtNCwPC90aD48dGQ+0JLQnCBXaW5kb3dzIDEwIHg2NCBUZXN0IFVTQiwg0YHQsdC+0YDQutCwIDE5MDQyLCBXaW5kb3dzIFBvd2VyU2hlbGwgNS4xPC90ZD48L3RyPjx0cj48dGggc2NvcGU9InJvdyI+0JLRi9C/0L7Qu9C90LXQvdC40LU8L3RoPjx0ZD7Qn9GA0L7QstC10YDQuNGC0Ywg0YPQtNCw0LvQtdC90LjQtSDQv9GA0Lgg0LTQstGD0YUg0YHQvtGF0YDQsNC90ZHQvdC90YvRhSDQv9C+0LTQutCw0YLQtdCz0L7RgNC40Y/RhSDQsNGD0LTQuNGC0LAuINCX0LDQstC10YDRiNC40YLRjCDRgNCw0L3QtdC1INC/0YDQtdGA0LLQsNC90L3QvtC1INGD0LTQsNC70LXQvdC40LUsINGB0LLQtdGA0LjRgtGMINGF0LXRiCDQsdCw0LfRiywg0LLRi9C/0L7Qu9C90LjRgtGMINGD0YHRgtCw0L3QvtCy0LrRgywg0YPQtNCw0LvQtdC90LjQtSDQuCDQv9C+0LLRgtC+0YDQvdGD0Y4g0YPRgdGC0LDQvdC+0LLQutGDLjwvdGQ+PC90cj48dHI+PHRoIHNjb3BlPSJyb3ciPtCe0LbQuNC00LDQtdC80L7QtSDQv9C+0LLQtdC00LXQvdC40LUg0Lgg0LrRgNC40YLQtdGA0LjQuTwvdGg+PHRkPtCc0LDRgdGC0LXRgCDRh9C40YLQsNC10YIg0LrQsNC20LTRg9GOINGB0L7RhdGA0LDQvdGR0L3QvdGD0Y4g0L/QvtC00LrQsNGC0LXQs9C+0YDQuNGOINC+0YLQtNC10LvRjNC90L4uINCj0LTQsNC70LXQvdC40LUg0LfQsNCy0LXRgNGI0LXQvdC+LCDQuNGB0YLQvtGA0LjRjyDRgdC+0YXRgNCw0L3QtdC90LAsINC/0L7QstGC0L7RgNC90LDRjyDRg9GB0YLQsNC90L7QstC60LAg0LfQsNC/0YPRgdC60LDQtdGCINGB0LvRg9C20LHRgy48L3RkPjwvdHI+PHRyPjx0aCBzY29wZT0icm93Ij7QpNCw0LrRgtC40YfQtdGB0LrQuNC5INGA0LXQt9GD0LvRjNGC0LDRgjwvdGg+PHRkPtCf0YDQtdGA0LLQsNC90L3QvtC1INGD0LTQsNC70LXQvdC40LUg0LfQsNCy0LXRgNGI0LXQvdC+LiBTSEEtMjU2INCx0LDQt9GLINGB0L7QstC/0LDQuy4g0KjRgtCw0YLQvdC+0LUg0YPQtNCw0LvQtdC90LjQtSDQuCDQv9C+0LLRgtC+0YDQvdCw0Y8g0YPRgdGC0LDQvdC+0LLQutCwINC/0YDQvtGI0LvQuC4g0KHQu9GD0LbQsdCwINGA0LDQsdC+0YLQsNC10YIg0L7RgiBMb2NhbFN5c3RlbSDQuCDQt9Cw0L/Rg9GB0LrQsNC10YLRgdGPINCw0LLRgtC+0LzQsNGC0LjRh9C10YHQutC4LjwvdGQ+PC90cj48dHI+PHRoIHNjb3BlPSJyb3ciPtCh0YLQsNGC0YPRgTwvdGg+PHRkPjxzcGFuIGNsYXNzPSJ0ZXN0LWJhZGdlIj5QQVNTPC9zcGFuPjwvdGQ+PC90cj48L3Rib2R5PjwvdGFibGU+PGgyPtCf0L7QtNGC0LLQtdGA0LbQtNC10L3QuNC1PC9oMj48ZGl2IGNsYXNzPSJib2R5Ij7QkiDRgNC10LXRgdGC0YDQtSDQvdCw0YXQvtC00LjQu9GB0Y8g0LrQvtGA0YDQtdC60YLQvdGL0LkgSlNPTiDQuNC3INC00LLRg9GFINC/0LDRgNCw0LzQtdGC0YDQvtCyLiBXaW5kb3dzIFBvd2VyU2hlbGwgNS4xINCy0LXRgNC90YPQuyDQstC70L7QttC10L3QvdGL0Lkg0LzQsNGB0YHQuNCyINC/0YDQuCDRh9GC0LXQvdC40Lgg0YfQtdGA0LXQtyDQutC+0L3QstC10LnQtdGALiDQndC+0LLRi9C5INGB0YbQtdC90LDRgNC40Lkg0YDQsNC30LHQuNGA0LDQtdGCINC80LDRgdGB0LjQsiDQvtGC0LTQtdC70YzQvdC+LCDQv9GA0L7QstC10YDRj9C10YIg0LLRgdC1INC30LDQv9C40YHQuCDQuCDQstC+0YHRgdGC0LDQvdCw0LLQu9C40LLQsNC10YIg0LDRg9C00LjRgiDQv9C10YDQtdC0INGD0LTQsNC70LXQvdC40LXQvCDRgdC70YPQttCx0Ysg0Lgg0YTQsNC50LvQvtCyLiDQkNCy0YLQvtGC0LXRgdGCINC/0YDQvtCy0LXRgNC40Lsg0L7QtNC90YMg0Lgg0LTQstC1INC30LDQv9C40YHQuCDQuCDQvtGC0LrQu9C+0L3QtdC90LjQtSDQv9C+0LLRgNC10LbQtNGR0L3QvdC+0LPQviDRgdC/0LjRgdC60LAg0LHQtdC3INC40LfQvNC10L3QtdC90LjRjyDQv9C+0LvQuNGC0LjQutC4LiDQkNCy0YLQvtGC0LXRgdGCINC/0YDQvtGI0ZHQuyDQsiBXaW5kb3dzIFBvd2VyU2hlbGwgNS4xINC4IFBvd2VyU2hlbGwgNy4g0J/QvtGB0LvQtSDQv9C+0LLRgtC+0YDQvdC+0Lkg0YPRgdGC0LDQvdC+0LLQutC4IEVkZ2UgODQg0L7RgtC60YDRi9C7INGE0LDQutGC0LjRh9C10YHQutC40Lkg0L7RgtGH0ZHRgi4g0J/RgNC4INC/0YDQvtCy0LXRgNC60LUgU2Ftc3VuZyBVU0JfU1RSRUxFQyDRh9C10YLRi9GA0LUg0YHQvtCx0YvRgtC40Y8gU2VjdXJpdHkgNDY2MyDRgdC+0L/QvtGB0YLQsNCy0LvQtdC90Ysg0YEg0YHQtdCw0L3RgdC+0Lwg0LIgSFRNTC4g0KPQtNCw0LvQtdC90LjQtSDQutC+0L3RgtGA0L7Qu9GM0L3QvtCz0L4g0YTQsNC50LvQsCDQvtGC0YDQsNC20LXQvdC+INC+0YLQtNC10LvRjNC90YvQvCDRg9Cy0LXQtNC+0LzQu9C10L3QuNC10LwuINCf0YDQuCDQv9C10YDQtdC30LDQv9GD0YHQutC1INGB0LvRg9C20LHRiyDRgdC+0YXRgNCw0L3QuNC70LjRgdGMINCy0YHQtSAyMjgg0LfQsNC/0LjRgdC10Lkg0Lgg0LTQvtCx0LDQstC40LvQuNGB0Ywg0LXRidGRINGH0LXRgtGL0YDQtSwg0LTRg9Cx0LvQuNC60LDRgtC+0LIg0LjRgdGF0L7QtNC90YvRhSDRhNCw0LnQu9C+0LLRi9GFINGB0L7QsdGL0YLQuNC5INC90LUg0L7QsdC90LDRgNGD0LbQtdC90L4uINCh0L7Qt9C00LDQvdC40LUsINC/0YDQvtGB0LzQvtGC0YAg0Lgg0YPQtNCw0LvQtdC90LjQtSDQvtGC0LTQtdC70YzQvdC+0LPQviDRgtC10YHRgtC+0LLQvtCz0L4g0LDRgNGF0LjQstCwINC/0YDQvtCy0LXRgNC10L3RiyDQvdCwINC40LfQvtC70LjRgNC+0LLQsNC90L3QvtC5INCx0LDQt9C1LjwvZGl2PjxwPjwvcD48L2JvZHk+PC9odG1sPg==">Скачать подтверждение</a> </p></article>
 <article class="test-card" id="UA-21"><h3>UA-21. 2.0.2 &#183; Распознавание и удаление прежних выпусков</h3><table><tbody><tr><th scope="row">Время</th><td>06.12.2026, UTC+8</td></tr><tr><th scope="row">Среда</th><td>VMware Workstation, Windows 10 x64 Test USB, сборка 19042, Windows PowerShell 5.1.</td></tr><tr><th scope="row">Выполнение</th><td>Поочерёдно установить прежние выпуски, распознать точный номер новым EXE, удалить каждую установку и сверить историю. Установить 2.0.2, проверить запуск, отчёт и работу архивов.</td></tr><tr><th scope="row">Ожидаемое поведение и критерий</th><td>Все доступные выпуски распознаны. Выбранная установка удалена, история сохранена. Новая версия после перезапуска продолжает собирать журнал.</td></tr><tr><th scope="row">Фактический результат</th><td>Распознаны и удалены 20 выпусков. Сохранность истории подтверждена во всех случаях. 2.0.2 запущена, Edge 84 открыл журнал, отдельный тестовый архив обработан.</td></tr><tr><th scope="row">Статус</th><td><span class="test-badge">PASS</span></td></tr></tbody></table><p class="test-proof"><a download="USB-Audit-UA-21.html" href="data:text/html;charset=utf-8;base64,PCFkb2N0eXBlIGh0bWw+PGh0bWwgbGFuZz0icnUiPjxoZWFkPjxtZXRhIGNoYXJzZXQ9InV0Zi04Ij48bWV0YSBuYW1lPSJ2aWV3cG9ydCIgY29udGVudD0id2lkdGg9ZGV2aWNlLXdpZHRoLGluaXRpYWwtc2NhbGU9MSI+PHRpdGxlPtCf0YDQvtGC0L7QutC+0Lsg0L/RgNC+0LLQtdGA0LrQuCDCtyBVQS0yMTwvdGl0bGU+DQo8c3R5bGU+Ym9keXttYXgtd2lkdGg6NTRyZW07bWFyZ2luOjJyZW0gYXV0bztwYWRkaW5nOjAgMS4yNXJlbTtmb250OjE2cHgvMS41NSAiU2Vnb2UgVUkiLEFyaWFsLHNhbnMtc2VyaWY7Y29sb3I6IzE1MTUxNX1oZWFkZXJ7Ym9yZGVyLWJvdHRvbTo0cHggc29saWQgI2Y0Y2UyMH1oMXtmb250LXNpemU6MS42NXJlbTtsaW5lLWhlaWdodDoxLjJ9dGFibGV7Ym9yZGVyLWNvbGxhcHNlOmNvbGxhcHNlO3dpZHRoOjEwMCU7bWFyZ2luOjEuNXJlbSAwfXRoLHRke2JvcmRlci1ib3R0b206MXB4IHNvbGlkICNhYWE7dGV4dC1hbGlnbjpsZWZ0O3BhZGRpbmc6LjVyZW07dmVydGljYWwtYWxpZ246dG9wfXRoe3dpZHRoOjI2JTtiYWNrZ3JvdW5kOiNmMmYyZjJ9LmJvZHl7d2hpdGUtc3BhY2U6cHJlLXdyYXA7b3ZlcmZsb3ctd3JhcDphbnl3aGVyZX1he2NvbG9yOmluaGVyaXR9PC9zdHlsZT48L2hlYWQ+DQo8Ym9keT48aGVhZGVyPjxwPlVTQi1BdWRpdCDCtyDQn9GA0L7RgtC+0LrQvtC7INC/0YDQvtCy0LXRgNC60Lg8L3A+PGgxPlVBLTIxLiAyLjAuMiAmIzE4Mzsg0KDQsNGB0L/QvtC30L3QsNCy0LDQvdC40LUg0Lgg0YPQtNCw0LvQtdC90LjQtSDQv9GA0LXQttC90LjRhSDQstGL0L/Rg9GB0LrQvtCyPC9oMT48L2hlYWRlcj48dGFibGU+PHRib2R5Pjx0cj48dGggc2NvcGU9InJvdyI+0JLRgNC10LzRjzwvdGg+PHRkPjA2LjEyLjIwMjYsIFVUQys4PC90ZD48L3RyPjx0cj48dGggc2NvcGU9InJvdyI+0KHRgNC10LTQsDwvdGg+PHRkPlZNd2FyZSBXb3Jrc3RhdGlvbiwgV2luZG93cyAxMCB4NjQgVGVzdCBVU0IsINGB0LHQvtGA0LrQsCAxOTA0MiwgV2luZG93cyBQb3dlclNoZWxsIDUuMS48L3RkPjwvdHI+PHRyPjx0aCBzY29wZT0icm93Ij7QktGL0L/QvtC70L3QtdC90LjQtTwvdGg+PHRkPtCf0L7QvtGH0LXRgNGR0LTQvdC+INGD0YHRgtCw0L3QvtCy0LjRgtGMINC/0YDQtdC20L3QuNC1INCy0YvQv9GD0YHQutC4LCDRgNCw0YHQv9C+0LfQvdCw0YLRjCDRgtC+0YfQvdGL0Lkg0L3QvtC80LXRgCDQvdC+0LLRi9C8IEVYRSwg0YPQtNCw0LvQuNGC0Ywg0LrQsNC20LTRg9GOINGD0YHRgtCw0L3QvtCy0LrRgyDQuCDRgdCy0LXRgNC40YLRjCDQuNGB0YLQvtGA0LjRji4g0KPRgdGC0LDQvdC+0LLQuNGC0YwgMi4wLjIsINC/0YDQvtCy0LXRgNC40YLRjCDQt9Cw0L/Rg9GB0LosINC+0YLRh9GR0YIg0Lgg0YDQsNCx0L7RgtGDINCw0YDRhdC40LLQvtCyLjwvdGQ+PC90cj48dHI+PHRoIHNjb3BlPSJyb3ciPtCe0LbQuNC00LDQtdC80L7QtSDQv9C+0LLQtdC00LXQvdC40LUg0Lgg0LrRgNC40YLQtdGA0LjQuTwvdGg+PHRkPtCS0YHQtSDQtNC+0YHRgtGD0L/QvdGL0LUg0LLRi9C/0YPRgdC60Lgg0YDQsNGB0L/QvtC30L3QsNC90YsuINCS0YvQsdGA0LDQvdC90LDRjyDRg9GB0YLQsNC90L7QstC60LAg0YPQtNCw0LvQtdC90LAsINC40YHRgtC+0YDQuNGPINGB0L7RhdGA0LDQvdC10L3QsC4g0J3QvtCy0LDRjyDQstC10YDRgdC40Y8g0L/QvtGB0LvQtSDQv9C10YDQtdC30LDQv9GD0YHQutCwINC/0YDQvtC00L7Qu9C20LDQtdGCINGB0L7QsdC40YDQsNGC0Ywg0LbRg9GA0L3QsNC7LjwvdGQ+PC90cj48dHI+PHRoIHNjb3BlPSJyb3ciPtCk0LDQutGC0LjRh9C10YHQutC40Lkg0YDQtdC30YPQu9GM0YLQsNGCPC90aD48dGQ+0KDQsNGB0L/QvtC30L3QsNC90Ysg0Lgg0YPQtNCw0LvQtdC90YsgMjAg0LLRi9C/0YPRgdC60L7Qsi4g0KHQvtGF0YDQsNC90L3QvtGB0YLRjCDQuNGB0YLQvtGA0LjQuCDQv9C+0LTRgtCy0LXRgNC20LTQtdC90LAg0LLQviDQstGB0LXRhSDRgdC70YPRh9Cw0Y/RhS4gMi4wLjIg0LfQsNC/0YPRidC10L3QsCwgRWRnZSA4NCDQvtGC0LrRgNGL0Lsg0LbRg9GA0L3QsNC7LCDQvtGC0LTQtdC70YzQvdGL0Lkg0YLQtdGB0YLQvtCy0YvQuSDQsNGA0YXQuNCyINC+0LHRgNCw0LHQvtGC0LDQvS48L3RkPjwvdHI+PHRyPjx0aCBzY29wZT0icm93Ij7QodGC0LDRgtGD0YE8L3RoPjx0ZD48c3BhbiBjbGFzcz0idGVzdC1iYWRnZSI+UEFTUzwvc3Bhbj48L3RkPjwvdHI+PC90Ym9keT48L3RhYmxlPjxoMj7Qn9C+0LTRgtCy0LXRgNC20LTQtdC90LjQtTwvaDI+PGRpdiBjbGFzcz0iYm9keSI+0KDQsNGB0L/QvtC30L3QsNC90L3Ri9C1INC4INGD0LTQsNC70ZHQvdC90YvQtSDQstGL0L/Rg9GB0LrQuCAxLng6IDEuMC4wLCAxLjEuMCwgMS4xLjEsIDEuMi4yLCAxLjIuNSwgMS4zLjAsIDEuMy4xLCAxLjMuMiwgMS4zLjMsIDEuMy40LCAxLjMuNSwgMS4zLjYsIDEuMy43LCAxLjMuOC4K0KDQsNGB0L/QvtC30L3QsNC90L3Ri9C1INC4INGD0LTQsNC70ZHQvdC90YvQtSDQstGL0L/Rg9GB0LrQuCAyLng6IDIuMC4wLWFscGhhLjEsIDIuMC4wLWFscGhhLjIsIDIuMC4wLWFscGhhLjMsIDIuMC4wLWFscGhhLjQsIDIuMC4wLCAyLjAuMS4K0JTQu9GPIDEueCDRgdC+0LTQtdGA0LbQuNC80L7QtSDQutC+0L3RgtGA0L7Qu9GM0L3QvtCz0L4g0YTQsNC50LvQsCDQuNGB0YLQvtGA0LjQuCDQvdC1INC40LfQvNC10L3QuNC70L7RgdGMLCDRgNCw0LHQvtGC0LDRjtGJ0LDRjyDRgdC70YPQttCx0LAgMi54INGB0L7RhdGA0LDQvdC40LvQsCDQv9GA0L7RhtC10YHRgS4g0JTQu9GPIDIueCDRgdC+0LLQv9Cw0LsgU0hBLTI1NiDQsdCw0LfRiyDQtNC+INC4INC/0L7RgdC70LUg0YPQtNCw0LvQtdC90LjRjy4g0JjRgdGF0L7QtNC90YvQtSDQutCw0YLQsNC70L7Qs9C4INC40YHRgtC+0YDQuNC4INC4INC40YHRhdC+0LTQvdCw0Y8g0LPRgNGD0L/Qv9CwINGH0YLQtdC90LjRjyDQstC+0LfQstGA0LDRidC10L3Riy4K0J/RgNC4INC/0LXRgNC10LfQsNC/0YPRgdC60LUg0YHQu9GD0LbQsdGLINGB0L7RhdGA0LDQvdC10L3RiyAyNDUg0LfQsNC/0LjRgdC10LksINC/0L7RgdC70LUg0LfQsNC/0YPRgdC60LAgMjQ5LiDQlNGD0LHQu9C40LrQsNGC0Ysg0LjRgdGF0L7QtNC90YvRhSDQt9Cw0L/QuNGB0LXQuTogMC4g0KHQvtC30LTQsNC90LjQtSwg0L7RgtC60YDRi9GC0LjQtSDQuCDRg9C00LDQu9C10L3QuNC1INC+0YLQtNC10LvRjNC90L7Qs9C+INC60L7QvdGC0YDQvtC70YzQvdC+0LPQviDQsNGA0YXQuNCy0LAg0L/QvtC00YLQstC10YDQttC00LXQvdGLLgrQn9C+0YHQu9C1INC/0LXRgNC10LfQsNCz0YDRg9C30LrQuCDRgdC70YPQttCx0LAgUnVubmluZywg0YHQv9C+0YHQvtCxINC30LDQv9GD0YHQutCwIEF1dG8sINGD0YfRkdGC0L3QsNGPINC30LDQv9C40YHRjCBMb2NhbFN5c3RlbS4gSFRNTCDRgdGE0L7RgNC80LjRgNC+0LLQsNC9INC/0L7RgdC70LUg0LfQsNCz0YDRg9C30LrQuC4g0Jog0LzQvtC80LXQvdGC0YMg0LfQsNC80LXRgNCwINC40L3RgtC10YDQsNC60YLQuNCy0L3Ri9C5INGB0LXQsNC90YEg0YPQttC1INGB0YPRidC10YHRgtCy0L7QstCw0LsuCtCk0LDQutGC0LjRh9C10YHQutC40Lkg0L7RgtGH0ZHRgiDQvtGC0LrRgNGL0YIg0LIgRWRnZSA4NC4wLjUyMi41Mi4g0JIg0L7RgtGH0ZHRgtC1INGB0L7RhdGA0LDQvdC10L3RiyAyNDkg0YDQsNC30L3Ri9GFINC30LDQv9C40YHQtdC5LiDQlNGD0LHQu9C40LrQsNGC0Ysg0LjRgdGF0L7QtNC90YvRhSDRgdC+0LHRi9GC0LjQuTogMC4KU2Ftc3VuZyBVU0JfU1RSRUxFQzog0LrQvtC90YLRgNC+0LvRjNC90YvQuSDRhNCw0LnQuyDQv9GA0L7Rh9C40YLQsNC9INC4INGD0LTQsNC70ZHQvSwg0YPQstC10LTQvtC80LvQtdC90LjQtSDQvtCxINGD0LTQsNC70LXQvdC40Lgg0L7RgtGA0LDQttC10L3QviDQsiBIVE1MLiDQndCwINGD0LbQtSDRgdC80L7QvdGC0LjRgNC+0LLQsNC90L3QvtC8INGC0L7QvNC1IFdpbmRvd3Mg0L3QtSDQstGL0LTQsNC70LAgNDY2My4g0J/QvtGB0LvQtSDQv9C10YDQtdC30LDQs9GA0YPQt9C60LggVk13YXJlINC+0YLRgdC+0LXQtNC40L3QuNC70LAg0L3QvtGB0LjRgtC10LvRjC4g0KHQstC10LbQsNGPINGA0LXQs9C40YHRgtGA0LDRhtC40Y8g0YfRgtC10L3QuNGPINC4INC30LDQv9C40YHQuCDQvdC1INC/0L7QtNGC0LLQtdGA0LbQtNC10L3QsC4K0JrQvtC80LDQvdC00L3Ri9C5INGA0LXQttC40Lwg0YPRgdGC0LDQvdC+0LLRidC40LrQsCDQv9GA0L7QstC10YDRj9C10YIg0YLQvtGCINC20LUg0L7QsdGA0LDQsdC+0YLRh9C40Log0YDQsNGB0L/QvtC30L3QsNCy0LDQvdC40Y8g0Lgg0YPQtNCw0LvQtdC90LjRjywg0LrQvtGC0L7RgNGL0Lkg0LLRi9C30YvQstCw0LXRgiDQvNCw0YHRgtC10YAuINCd0L7QvNC10YAg0L3QtdGB0YLQsNC90LTQsNGA0YLQvdC+0Lkg0YHQsdC+0YDQutC4INCx0LXQtyDQuNC30LLQtdGB0YLQvdC+0LPQviDQvtGC0L/QtdGH0LDRgtC60LAg0L7RgdGC0LDRkdGC0YHRjyDQvdC10LjQt9Cy0LXRgdGC0L3Ri9C8LjwvZGl2PjxwPjwvcD48L2JvZHk+PC9odG1sPg==">Скачать подтверждение</a> </p></article>
 <article class="test-card" id="UA-22"><h3>UA-22. 2.0.2 &#183; Операции на Samsung и восстановление HTML</h3><table><tbody><tr><th scope="row">Время</th><td>06.12.2026, UTC+8</td></tr><tr><th scope="row">Среда</th><td>VMware Workstation, Windows 10 x64 Test USB, сборка 19042, физический накопитель Samsung USB_STRELEC, Microsoft Edge 84.</td></tr><tr><th scope="row">Выполнение</th><td>Заблокировали на запись снимок HTML и его диагностический файл. Сравнили поведение до и после исправления. Через новый мастер удалили и установили службу с аудитом. Проверили чтение, запись, удаление и копирование в обе стороны на контрольных файлах.</td></tr><tr><th scope="row">Ожидаемое поведение и критерий</th><td>Служба продолжает работать при временной ошибке публикации. Последний снимок доступен, новый публикуется после снятия блокировки. Файловые действия и пути копирования связаны с сеансом СНИ.</td></tr><tr><th scope="row">Фактический результат</th><td>До исправления служба остановилась. После исправления сохранила предыдущий HTML и обновила его без ручного запуска. 4 событий 4663 сопоставлены с сеансом. Направления и оба пути копирования подтверждены.</td></tr><tr><th scope="row">Статус</th><td><span class="test-badge">PASS</span></td></tr></tbody></table><p class="test-proof"><a download="USB-Audit-UA-22.html" href="data:text/html;charset=utf-8;base64,PCFkb2N0eXBlIGh0bWw+PGh0bWwgbGFuZz0icnUiPjxoZWFkPjxtZXRhIGNoYXJzZXQ9InV0Zi04Ij48bWV0YSBuYW1lPSJ2aWV3cG9ydCIgY29udGVudD0id2lkdGg9ZGV2aWNlLXdpZHRoLGluaXRpYWwtc2NhbGU9MSI+PHRpdGxlPtCf0YDQvtGC0L7QutC+0Lsg0L/RgNC+0LLQtdGA0LrQuCDCtyBVQS0yMjwvdGl0bGU+DQo8c3R5bGU+Ym9keXttYXgtd2lkdGg6NTRyZW07bWFyZ2luOjJyZW0gYXV0bztwYWRkaW5nOjAgMS4yNXJlbTtmb250OjE2cHgvMS41NSAiU2Vnb2UgVUkiLEFyaWFsLHNhbnMtc2VyaWY7Y29sb3I6IzE1MTUxNX1oZWFkZXJ7Ym9yZGVyLWJvdHRvbTo0cHggc29saWQgI2Y0Y2UyMH1oMXtmb250LXNpemU6MS42NXJlbTtsaW5lLWhlaWdodDoxLjJ9dGFibGV7Ym9yZGVyLWNvbGxhcHNlOmNvbGxhcHNlO3dpZHRoOjEwMCU7bWFyZ2luOjEuNXJlbSAwfXRoLHRke2JvcmRlci1ib3R0b206MXB4IHNvbGlkICNhYWE7dGV4dC1hbGlnbjpsZWZ0O3BhZGRpbmc6LjVyZW07dmVydGljYWwtYWxpZ246dG9wfXRoe3dpZHRoOjI2JTtiYWNrZ3JvdW5kOiNmMmYyZjJ9LmJvZHl7d2hpdGUtc3BhY2U6cHJlLXdyYXA7b3ZlcmZsb3ctd3JhcDphbnl3aGVyZX1he2NvbG9yOmluaGVyaXR9PC9zdHlsZT48L2hlYWQ+DQo8Ym9keT48aGVhZGVyPjxwPlVTQi1BdWRpdCDCtyDQn9GA0L7RgtC+0LrQvtC7INC/0YDQvtCy0LXRgNC60Lg8L3A+PGgxPlVBLTIyLiAyLjAuMiAmIzE4Mzsg0J7Qv9C10YDQsNGG0LjQuCDQvdCwIFNhbXN1bmcg0Lgg0LLQvtGB0YHRgtCw0L3QvtCy0LvQtdC90LjQtSBIVE1MPC9oMT48L2hlYWRlcj48dGFibGU+PHRib2R5Pjx0cj48dGggc2NvcGU9InJvdyI+0JLRgNC10LzRjzwvdGg+PHRkPjA2LjEyLjIwMjYsIFVUQys4PC90ZD48L3RyPjx0cj48dGggc2NvcGU9InJvdyI+0KHRgNC10LTQsDwvdGg+PHRkPlZNd2FyZSBXb3Jrc3RhdGlvbiwgV2luZG93cyAxMCB4NjQgVGVzdCBVU0IsINGB0LHQvtGA0LrQsCAxOTA0Miwg0YTQuNC30LjRh9C10YHQutC40Lkg0L3QsNC60L7Qv9C40YLQtdC70YwgU2Ftc3VuZyBVU0JfU1RSRUxFQywgTWljcm9zb2Z0IEVkZ2UgODQuPC90ZD48L3RyPjx0cj48dGggc2NvcGU9InJvdyI+0JLRi9C/0L7Qu9C90LXQvdC40LU8L3RoPjx0ZD7Ql9Cw0LHQu9C+0LrQuNGA0L7QstCw0LvQuCDQvdCwINC30LDQv9C40YHRjCDRgdC90LjQvNC+0LogSFRNTCDQuCDQtdCz0L4g0LTQuNCw0LPQvdC+0YHRgtC40YfQtdGB0LrQuNC5INGE0LDQudC7LiDQodGA0LDQstC90LjQu9C4INC/0L7QstC10LTQtdC90LjQtSDQtNC+INC4INC/0L7RgdC70LUg0LjRgdC/0YDQsNCy0LvQtdC90LjRjy4g0KfQtdGA0LXQtyDQvdC+0LLRi9C5INC80LDRgdGC0LXRgCDRg9C00LDQu9C40LvQuCDQuCDRg9GB0YLQsNC90L7QstC40LvQuCDRgdC70YPQttCx0YMg0YEg0LDRg9C00LjRgtC+0LwuINCf0YDQvtCy0LXRgNC40LvQuCDRh9GC0LXQvdC40LUsINC30LDQv9C40YHRjCwg0YPQtNCw0LvQtdC90LjQtSDQuCDQutC+0L/QuNGA0L7QstCw0L3QuNC1INCyINC+0LHQtSDRgdGC0L7RgNC+0L3RiyDQvdCwINC60L7QvdGC0YDQvtC70YzQvdGL0YUg0YTQsNC50LvQsNGFLjwvdGQ+PC90cj48dHI+PHRoIHNjb3BlPSJyb3ciPtCe0LbQuNC00LDQtdC80L7QtSDQv9C+0LLQtdC00LXQvdC40LUg0Lgg0LrRgNC40YLQtdGA0LjQuTwvdGg+PHRkPtCh0LvRg9C20LHQsCDQv9GA0L7QtNC+0LvQttCw0LXRgiDRgNCw0LHQvtGC0LDRgtGMINC/0YDQuCDQstGA0LXQvNC10L3QvdC+0Lkg0L7RiNC40LHQutC1INC/0YPQsdC70LjQutCw0YbQuNC4LiDQn9C+0YHQu9C10LTQvdC40Lkg0YHQvdC40LzQvtC6INC00L7RgdGC0YPQv9C10L0sINC90L7QstGL0Lkg0L/Rg9Cx0LvQuNC60YPQtdGC0YHRjyDQv9C+0YHQu9C1INGB0L3Rj9GC0LjRjyDQsdC70L7QutC40YDQvtCy0LrQuC4g0KTQsNC50LvQvtCy0YvQtSDQtNC10LnRgdGC0LLQuNGPINC4INC/0YPRgtC4INC60L7Qv9C40YDQvtCy0LDQvdC40Y8g0YHQstGP0LfQsNC90Ysg0YEg0YHQtdCw0L3RgdC+0Lwg0KHQndCYLjwvdGQ+PC90cj48dHI+PHRoIHNjb3BlPSJyb3ciPtCk0LDQutGC0LjRh9C10YHQutC40Lkg0YDQtdC30YPQu9GM0YLQsNGCPC90aD48dGQ+0JTQviDQuNGB0L/RgNCw0LLQu9C10L3QuNGPINGB0LvRg9C20LHQsCDQvtGB0YLQsNC90L7QstC40LvQsNGB0YwuINCf0L7RgdC70LUg0LjRgdC/0YDQsNCy0LvQtdC90LjRjyDRgdC+0YXRgNCw0L3QuNC70LAg0L/RgNC10LTRi9C00YPRidC40LkgSFRNTCDQuCDQvtCx0L3QvtCy0LjQu9CwINC10LPQviDQsdC10Lcg0YDRg9GH0L3QvtCz0L4g0LfQsNC/0YPRgdC60LAuIDQg0YHQvtCx0YvRgtC40LkgNDY2MyDRgdC+0L/QvtGB0YLQsNCy0LvQtdC90Ysg0YEg0YHQtdCw0L3RgdC+0LwuINCd0LDQv9GA0LDQstC70LXQvdC40Y8g0Lgg0L7QsdCwINC/0YPRgtC4INC60L7Qv9C40YDQvtCy0LDQvdC40Y8g0L/QvtC00YLQstC10YDQttC00LXQvdGLLjwvdGQ+PC90cj48dHI+PHRoIHNjb3BlPSJyb3ciPtCh0YLQsNGC0YPRgTwvdGg+PHRkPjxzcGFuIGNsYXNzPSJ0ZXN0LWJhZGdlIj5QQVNTPC9zcGFuPjwvdGQ+PC90cj48L3Rib2R5PjwvdGFibGU+PGgyPtCf0L7QtNGC0LLQtdGA0LbQtNC10L3QuNC1PC9oMj48ZGl2IGNsYXNzPSJib2R5Ij5TSEEtMjU2INC60L7QvdGC0YDQvtC70YzQvdGL0YUg0YTQsNC50LvQvtCyINGB0L7QstC/0LDQuyDQv9GA0Lgg0LrQvtC/0LjRgNC+0LLQsNC90LjQuCDQsiDQvtCx0LUg0YHRgtC+0YDQvtC90YsuINCSIEhUTUwg0L3QsNC50LTQtdC90L4g0YPQstC10LTQvtC80LvQtdC90LjQtSDQvtCxINGD0LTQsNC70LXQvdC40LguINCh0L7Qt9C00LDQvdC40LUsINC+0YLQutGA0YvRgtC40LUg0Lgg0YPQtNCw0LvQtdC90LjQtSDRgtC10YHRgtC+0LLQvtCz0L4g0LDRgNGF0LjQstCwINC/0YDQvtGI0LvQuC4g0J/QtdGA0LXQt9Cw0L/Rg9GB0Log0YHQvtGF0YDQsNC90LjQuyA0MDQg0L/RgNC10LbQvdC40YUg0LfQsNC/0LjRgdC10LkuINCf0L7RgdC70LUg0L/QtdGA0LXQt9Cw0L/Rg9GB0LrQsCDQsiDQttGD0YDQvdCw0LvQtSA0MDgg0LfQsNC/0LjRgdC10LkuINCf0L7QstGC0L7RgNC90YvRhSDQuNC00LXQvdGC0LjRhNC40LrQsNGC0L7RgNC+0LIg0LjRgdGF0L7QtNC90YvRhSDRgdC+0LHRi9GC0LjQuSDQvdC1INC+0LHQvdCw0YDRg9C20LXQvdC+LiBFZGdlIDg0LjAuNTIyLjUyINC+0YLQvtCx0YDQsNC30LjQuyDRhNCw0LrRgtC40YfQtdGB0LrQuNC5INC20YPRgNC90LDQuy4g0JTQu9GPINGC0L7QvNCwLCDQutC+0YLQvtGA0YvQuSDQsdGL0Lsg0YHQvNC+0L3RgtC40YDQvtCy0LDQvSDQsiDQvNC+0LzQtdC90YIg0LLQutC70Y7Rh9C10L3QuNGPINCw0YPQtNC40YLQsCwgV2luZG93cyDQvdCw0YfQsNC70LAg0LLRi9C00LDQstCw0YLRjCDRgdC+0LHRi9GC0LjRjyA0NjYzINC/0L7RgdC70LUg0L/QvtCy0YLQvtGA0L3QvtCz0L4g0L/QvtC00LrQu9GO0YfQtdC90LjRjy4g0JzQsNGB0YLQtdGAINC/0L7QutCw0LfRi9Cy0LDQtdGCINGN0YLQviDQtNC10LnRgdGC0LLQuNC1INGC0LXQv9C10YDRjCDQuCDRgtC+0LPQtNCwLCDQutC+0LPQtNCwIEhvdFBsdWdTZWN1cmVPcGVuINGD0LbQtSDQsdGL0Lsg0LLQutC70Y7Rh9GR0L0uPC9kaXY+PHA+PC9wPjwvYm9keT48L2h0bWw+">Скачать подтверждение</a> </p></article>
+<article class="test-card" id="UA-23"><h3>UA-23. 2.0.3 &#183; Учётные записи в журнале переносов</h3><table><tbody><tr><th scope="row">Время</th><td>06.12.2026, UTC+8</td></tr><tr><th scope="row">Среда</th><td>ВМ Windows 10 x64 Test USB, Windows PowerShell 5.1, физический накопитель Samsung USB_STRELEC.</td></tr><tr><th scope="row">Выполнение</th><td>Скопировали контрольные файлы в обе стороны и сверили SHA-256. В отчёте нашли обе строки переноса. По номерам из отчёта прочитали исходные записи Security.</td></tr><tr><th scope="row">Ожидаемое поведение и критерий</th><td>В каждой строке показана учётная запись подтверждённого файлового обращения. SID и имя совпадают с событием 4663. Разные SID или отсутствие подходящего события оставляют поле неопределённым.</td></tr><tr><th scope="row">Фактический результат</th><td>Имя и SID совпали с исходными событиями Windows для обоих направлений. Контрольные файлы совпали побайтово по SHA-256.</td></tr><tr><th scope="row">Статус</th><td><span class="test-badge">PASS</span></td></tr></tbody></table><p class="test-proof"><a download="USB-Audit-UA-23.html" href="data:text/html;charset=utf-8;base64,PCFkb2N0eXBlIGh0bWw+PGh0bWwgbGFuZz0icnUiPjxoZWFkPjxtZXRhIGNoYXJzZXQ9InV0Zi04Ij48bWV0YSBuYW1lPSJ2aWV3cG9ydCIgY29udGVudD0id2lkdGg9ZGV2aWNlLXdpZHRoLGluaXRpYWwtc2NhbGU9MSI+PHRpdGxlPtCf0YDQvtGC0L7QutC+0Lsg0L/RgNC+0LLQtdGA0LrQuCDCtyBVQS0yMzwvdGl0bGU+DQo8c3R5bGU+Ym9keXttYXgtd2lkdGg6NTRyZW07bWFyZ2luOjJyZW0gYXV0bztwYWRkaW5nOjAgMS4yNXJlbTtmb250OjE2cHgvMS41NSAiU2Vnb2UgVUkiLEFyaWFsLHNhbnMtc2VyaWY7Y29sb3I6IzE1MTUxNX1oZWFkZXJ7Ym9yZGVyLWJvdHRvbTo0cHggc29saWQgI2Y0Y2UyMH1oMXtmb250LXNpemU6MS42NXJlbTtsaW5lLWhlaWdodDoxLjJ9dGFibGV7Ym9yZGVyLWNvbGxhcHNlOmNvbGxhcHNlO3dpZHRoOjEwMCU7bWFyZ2luOjEuNXJlbSAwfXRoLHRke2JvcmRlci1ib3R0b206MXB4IHNvbGlkICNhYWE7dGV4dC1hbGlnbjpsZWZ0O3BhZGRpbmc6LjVyZW07dmVydGljYWwtYWxpZ246dG9wfXRoe3dpZHRoOjI2JTtiYWNrZ3JvdW5kOiNmMmYyZjJ9LmJvZHl7d2hpdGUtc3BhY2U6cHJlLXdyYXA7b3ZlcmZsb3ctd3JhcDphbnl3aGVyZX1he2NvbG9yOmluaGVyaXR9PC9zdHlsZT48L2hlYWQ+DQo8Ym9keT48aGVhZGVyPjxwPlVTQi1BdWRpdCDCtyDQn9GA0L7RgtC+0LrQvtC7INC/0YDQvtCy0LXRgNC60Lg8L3A+PGgxPlVBLTIzLiAyLjAuMyAmIzE4Mzsg0KPRh9GR0YLQvdGL0LUg0LfQsNC/0LjRgdC4INCyINC20YPRgNC90LDQu9C1INC/0LXRgNC10L3QvtGB0L7QsjwvaDE+PC9oZWFkZXI+PHRhYmxlPjx0Ym9keT48dHI+PHRoIHNjb3BlPSJyb3ciPtCS0YDQtdC80Y88L3RoPjx0ZD4wNi4xMi4yMDI2LCBVVEMrODwvdGQ+PC90cj48dHI+PHRoIHNjb3BlPSJyb3ciPtCh0YDQtdC00LA8L3RoPjx0ZD7QktCcIFdpbmRvd3MgMTAgeDY0IFRlc3QgVVNCLCBXaW5kb3dzIFBvd2VyU2hlbGwgNS4xLCDRhNC40LfQuNGH0LXRgdC60LjQuSDQvdCw0LrQvtC/0LjRgtC10LvRjCBTYW1zdW5nIFVTQl9TVFJFTEVDLjwvdGQ+PC90cj48dHI+PHRoIHNjb3BlPSJyb3ciPtCS0YvQv9C+0LvQvdC10L3QuNC1PC90aD48dGQ+0KHQutC+0L/QuNGA0L7QstCw0LvQuCDQutC+0L3RgtGA0L7Qu9GM0L3Ri9C1INGE0LDQudC70Ysg0LIg0L7QsdC1INGB0YLQvtGA0L7QvdGLINC4INGB0LLQtdGA0LjQu9C4IFNIQS0yNTYuINCSINC+0YLRh9GR0YLQtSDQvdCw0YjQu9C4INC+0LHQtSDRgdGC0YDQvtC60Lgg0L/QtdGA0LXQvdC+0YHQsC4g0J/QviDQvdC+0LzQtdGA0LDQvCDQuNC3INC+0YLRh9GR0YLQsCDQv9GA0L7Rh9C40YLQsNC70Lgg0LjRgdGF0L7QtNC90YvQtSDQt9Cw0L/QuNGB0LggU2VjdXJpdHkuPC90ZD48L3RyPjx0cj48dGggc2NvcGU9InJvdyI+0J7QttC40LTQsNC10LzQvtC1INC/0L7QstC10LTQtdC90LjQtSDQuCDQutGA0LjRgtC10YDQuNC5PC90aD48dGQ+0JIg0LrQsNC20LTQvtC5INGB0YLRgNC+0LrQtSDQv9C+0LrQsNC30LDQvdCwINGD0YfRkdGC0L3QsNGPINC30LDQv9C40YHRjCDQv9C+0LTRgtCy0LXRgNC20LTRkdC90L3QvtCz0L4g0YTQsNC50LvQvtCy0L7Qs9C+INC+0LHRgNCw0YnQtdC90LjRjy4gU0lEINC4INC40LzRjyDRgdC+0LLQv9Cw0LTQsNGO0YIg0YEg0YHQvtCx0YvRgtC40LXQvCA0NjYzLiDQoNCw0LfQvdGL0LUgU0lEINC40LvQuCDQvtGC0YHRg9GC0YHRgtCy0LjQtSDQv9C+0LTRhdC+0LTRj9GJ0LXQs9C+INGB0L7QsdGL0YLQuNGPINC+0YHRgtCw0LLQu9GP0Y7RgiDQv9C+0LvQtSDQvdC10L7Qv9GA0LXQtNC10LvRkdC90L3Ri9C8LjwvdGQ+PC90cj48dHI+PHRoIHNjb3BlPSJyb3ciPtCk0LDQutGC0LjRh9C10YHQutC40Lkg0YDQtdC30YPQu9GM0YLQsNGCPC90aD48dGQ+0JjQvNGPINC4IFNJRCDRgdC+0LLQv9Cw0LvQuCDRgSDQuNGB0YXQvtC00L3Ri9C80Lgg0YHQvtCx0YvRgtC40Y/QvNC4IFdpbmRvd3Mg0LTQu9GPINC+0LHQvtC40YUg0L3QsNC/0YDQsNCy0LvQtdC90LjQuS4g0JrQvtC90YLRgNC+0LvRjNC90YvQtSDRhNCw0LnQu9GLINGB0L7QstC/0LDQu9C4INC/0L7QsdCw0LnRgtC+0LLQviDQv9C+IFNIQS0yNTYuPC90ZD48L3RyPjx0cj48dGggc2NvcGU9InJvdyI+0KHRgtCw0YLRg9GBPC90aD48dGQ+PHNwYW4gY2xhc3M9InRlc3QtYmFkZ2UiPlBBU1M8L3NwYW4+PC90ZD48L3RyPjwvdGJvZHk+PC90YWJsZT48aDI+0J/QvtC00YLQstC10YDQttC00LXQvdC40LU8L2gyPjxkaXYgY2xhc3M9ImJvZHkiPtCQ0LLRgtC+0LzQsNGC0LjRh9C10YHQutCw0Y8g0L/RgNC+0LLQtdGA0LrQsCDQvdCwIFdpbmRvd3MgUG93ZXJTaGVsbCA1LjEg0L/QvtC00YLQstC10YDQtNC40LvQsCDRgtGA0Lgg0YHRhtC10L3QsNGA0LjRjzog0L/QvtGB0YLQvtGA0L7QvdC90LjQuSDQv9GA0L7RhtC10YHRgSDQuCDRg9GB0YLQsNGA0LXQstGI0LXQtSDRgdC+0LHRi9GC0LjQtSDQuNGB0LrQu9GO0YfQtdC90YssINC/0L7QtNGF0L7QtNGP0YnQsNGPINC30LDQv9C40YHRjCDRgdC+0LTQtdGA0LbQuNGCINC40LzRjyDQuCDQvdC+0LzQtdGAINGB0L7QsdGL0YLQuNGPLCDQutC+0L3RhNC70LjQutGCIFNJRCDQuNGB0LrQu9GO0YfQsNC10YIg0L3QsNC30L3QsNGH0LXQvdC40LUg0YPRh9GR0YLQvdC+0Lkg0LfQsNC/0LjRgdC4LiDQkiDQvtGC0YfRkdGC0LUg0YPQutCw0LfRi9Cy0LDQtdGC0YHRjywg0LrQsNC60LDRjyDRgdGC0L7RgNC+0L3QsCDQv9C10YDQtdC90L7RgdCwINC/0L7QtNGC0LLQtdGA0LbQtNC10L3QsC4g0J/RgNC10LbQvdC40LUg0LfQsNC/0LjRgdC4INCx0LXQtyDRjdGC0LjRhSDRgdCy0LXQtNC10L3QuNC5INGB0L7RhdGA0LDQvdGP0Y7RgtGB0Y8g0LIg0LjRgdGF0L7QtNC90L7QvCDQstC40LTQtS48L2Rpdj48cD48L3A+PC9ib2R5PjwvaHRtbD4=">Скачать подтверждение</a> </p></article>
 <details><summary>Подробная история выпусков 1.0–1.3.8</summary>
 <h3>1.0.0</h3>
 <ul><li>Выпущена первая версия для одного локального АРМ на Windows x64. В журнале появились идентификатор экземпляра СНИ, серийный номер, сеансы подключения и извлечения, файловые обращения и отметки о неизвестных границах сеанса.</li><li>Добавлены отдельные режимы сводки изменений и всех обращений, защищённый журнал NTFS, переносимый HTML-отчёт и обслуживание архивов с подтверждением паролем назначенного администратора.</li><li>Подготовлены единый EXE, руководство с блок-схемами и полный комплект исходников под лицензией MIT. <a href="https://github.com/Amtonsi/usb-audit/tree/v1.0.0">Тег v1.0.0</a></li></ul>
@@ -289,6 +290,10 @@ struct Trace {
     security_read_id: i64,
     #[serde(default)]
     kernel_write: bool,
+    account: Option&lt;String&gt;,
+    actor_sid: Option&lt;String&gt;,
+    account_records: Option&lt;Vec&lt;i64&gt;&gt;,
+    account_access: Option&lt;String&gt;,
 }
 fn mounted(path: &amp;str, aliases: impl Iterator&lt;Item = (String, String)&gt;) -&gt; Option&lt;String&gt; {
     let input = path.to_ascii_lowercase();
@@ -328,6 +333,7 @@ impl Frame {
             Some(json!({&quot;type&quot;:if shell{&quot;shellCommand&quot;}else{&quot;transfer&quot;},&quot;uid&quot;:uuid::Uuid::new_v4().to_string(),
                 &quot;session&quot;:owner.id,&quot;deviceId&quot;:owner.device.device_id,&quot;time&quot;:e.time,&quot;direction&quot;:direction,&quot;localPath&quot;:local,
                 &quot;sourcePath&quot;:source,&quot;destination&quot;:target,&quot;path&quot;:usb,&quot;processId&quot;:e.pid,&quot;operation&quot;:e.operation,
+                &quot;account&quot;:e.account,&quot;actorSid&quot;:e.actor_sid,&quot;accountRecordIds&quot;:e.account_records,&quot;accountAccess&quot;:e.account_access,
                 &quot;source&quot;:if shell{&quot;Shell-Core ETW 18905&quot;}else if e.security_read_id&gt;0 {&quot;auditedReadPairedWrite&quot;}else if e.security_write_id&gt;0 &amp;&amp; !e.kernel_write {&quot;kernelReadSecurityWrite&quot;}else{&quot;kernelFileEtw&quot;},
                 &quot;evidence&quot;:if shell{&quot;shellOutcomeUnknown&quot;}else if e.security_read_id&gt;0 {&quot;pairedAccess&quot;}else{&quot;pairedKernelAccess&quot;},&quot;sourceRecordId&quot;:(e.security_read_id&gt;0).then_some(e.security_read_id),&quot;logEpoch&quot;:s.epoch,&quot;destinationRecordId&quot;:(e.security_write_id&gt;0).then_some(e.security_write_id),&quot;windowsEvent&quot;:if e.security_read_id&gt;0 || e.security_write_id&gt;0 {Some(json!({&quot;channel&quot;:&quot;Security&quot;,&quot;provider&quot;:&quot;Microsoft-Windows-Security-Auditing&quot;,&quot;eventId&quot;:4663,&quot;recordId&quot;:e.security_read_id.max(e.security_write_id),&quot;epoch&quot;:s.epoch}))}else{None}}))
         }).collect()
@@ -2687,7 +2693,7 @@ fn collect(root: &amp;Path, stop: mpsc::Receiver&lt;()&gt;, ready: impl FnOnce()
             Err(_) =&gt; {}
         }
         hints=rows.iter().filter(|r|(r[&quot;type&quot;]==&quot;file&quot; || r[&quot;type&quot;]==&quot;_localHint&quot;) &amp;&amp; r[&quot;windowsEvent&quot;][&quot;eventId&quot;]==4663 &amp;&amp; r[&quot;processId&quot;].is_string())
-            .map(|r|serde_json::json!({&quot;path&quot;:r[&quot;path&quot;],&quot;accessMask&quot;:r[&quot;accessMask&quot;],&quot;time&quot;:r[&quot;time&quot;],&quot;recordId&quot;:r[&quot;recordId&quot;],&quot;processId&quot;:r[&quot;processId&quot;]})).collect();
+            .map(|r|serde_json::json!({&quot;path&quot;:r[&quot;path&quot;],&quot;accessMask&quot;:r[&quot;accessMask&quot;],&quot;account&quot;:r[&quot;account&quot;],&quot;actorSid&quot;:r[&quot;actorSid&quot;],&quot;time&quot;:r[&quot;time&quot;],&quot;recordId&quot;:r[&quot;recordId&quot;],&quot;processId&quot;:r[&quot;processId&quot;]})).collect();
         rows.retain(|r| r[&quot;type&quot;] != &quot;_localHint&quot;);
         let transfers = destinations.update(&amp;next, &amp;rows, now);
         rows.extend(transfers);
@@ -2741,9 +2747,12 @@ fn local_hint(
     if mask &amp; 7 == 0 {
         return None;
     }
+    let account = [f(&quot;SubjectDomainName&quot;),f(&quot;SubjectUserName&quot;)].into_iter().filter(|value| !value.is_empty()).collect::&lt;Vec&lt;_&gt;&gt;().join(&quot;\\&quot;);
     Some(
         serde_json::json!({&quot;type&quot;:&quot;_localHint&quot;,&quot;path&quot;:format!(&quot;{}{}&quot;,mount,&amp;path[prefix.len()..]),&quot;time&quot;:event.anchor.time,
-        &quot;recordId&quot;:event.anchor.number,&quot;processId&quot;:f(&quot;ProcessId&quot;),&quot;accessMask&quot;:f(&quot;AccessMask&quot;),&quot;windowsEvent&quot;:{&quot;eventId&quot;:event.id}}),
+        &quot;recordId&quot;:event.anchor.number,&quot;processId&quot;:f(&quot;ProcessId&quot;),&quot;accessMask&quot;:f(&quot;AccessMask&quot;),
+        &quot;account&quot;: account,
+        &quot;actorSid&quot;:f(&quot;SubjectUserSid&quot;),&quot;windowsEvent&quot;:{&quot;eventId&quot;:event.id}}),
     )
 }
 
@@ -2961,7 +2970,7 @@ mod cursor_tests {
 </code></pre></details>
 <details><summary>rust/Cargo.toml</summary><pre><code>[package]
 name = &quot;usb-audit&quot;
-version = &quot;2.0.2&quot;
+version = &quot;2.0.3&quot;
 edition = &quot;2021&quot;
 license = &quot;MIT&quot;
 
@@ -3369,7 +3378,7 @@ checksum = &quot;a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e24656
 
 [[package]]
 name = &quot;usb-audit&quot;
-version = &quot;2.0.2&quot;
+version = &quot;2.0.3&quot;
 dependencies = [
  &quot;anyhow&quot;,
  &quot;base64&quot;,
@@ -3731,7 +3740,7 @@ code,pre{font: .88rem/1.45 Consolas,&quot;Courier New&quot;,monospace}pre{paddin
 &lt;body&gt;
 &lt;header class=&quot;top&quot;&gt;&lt;strong&gt;USB-Audit&lt;/strong&gt;&lt;nav aria-label=&quot;Навигация&quot;&gt;&lt;a href=&quot;#contents&quot;&gt;Содержание&lt;/a&gt;&lt;a href=&quot;#install&quot;&gt;Установка&lt;/a&gt;&lt;a href=&quot;#listing&quot;&gt;Листинг&lt;/a&gt;&lt;a href=&quot;https://github.com/Amtonsi&quot;&gt;GitHub&lt;/a&gt;&lt;/nav&gt;&lt;/header&gt;
 &lt;main&gt;
-&lt;section class=&quot;cover&quot; aria-labelledby=&quot;cover-title&quot;&gt;&lt;div class=&quot;cover-frame&quot;&gt;&lt;div class=&quot;cover-mark&quot; aria-hidden=&quot;true&quot;&gt;USB&lt;/div&gt;&lt;div class=&quot;cover-title&quot;&gt;&lt;div class=&quot;edition-label&quot;&gt;Windows 10 и 11 x64&lt;/div&gt;&lt;h1 id=&quot;cover-title&quot;&gt;USB-Audit&lt;/h1&gt;&lt;p&gt;Руководство и исходный код&lt;/p&gt;&lt;p&gt;2.0.2 &#183; Amtonsi&lt;/p&gt;&lt;/div&gt;&lt;/div&gt;&lt;/section&gt;
+&lt;section class=&quot;cover&quot; aria-labelledby=&quot;cover-title&quot;&gt;&lt;div class=&quot;cover-frame&quot;&gt;&lt;div class=&quot;cover-mark&quot; aria-hidden=&quot;true&quot;&gt;USB&lt;/div&gt;&lt;div class=&quot;cover-title&quot;&gt;&lt;div class=&quot;edition-label&quot;&gt;Windows 10 и 11 x64&lt;/div&gt;&lt;h1 id=&quot;cover-title&quot;&gt;USB-Audit&lt;/h1&gt;&lt;p&gt;Руководство и исходный код&lt;/p&gt;&lt;p&gt;2.0.3 &#183; Amtonsi&lt;/p&gt;&lt;/div&gt;&lt;/div&gt;&lt;/section&gt;
 &lt;section id=&quot;contents&quot; class=&quot;contents&quot;&gt;&lt;div class=&quot;contents-inner&quot;&gt;&lt;h2&gt;Содержание&lt;/h2&gt;&lt;nav aria-label=&quot;Главы&quot;&gt;&lt;ol&gt;
 &lt;li&gt;&lt;a href=&quot;#architecture&quot;&gt;&lt;span&gt;01&lt;/span&gt;Назначение, Rust и алгоритм&lt;/a&gt;&lt;/li&gt;&lt;li&gt;&lt;a href=&quot;#install&quot;&gt;&lt;span&gt;02&lt;/span&gt;Установка и первый запуск&lt;/a&gt;&lt;/li&gt;
 &lt;li&gt;&lt;a href=&quot;#report&quot;&gt;&lt;span&gt;03&lt;/span&gt;Журнал и файловые операции&lt;/a&gt;&lt;/li&gt;&lt;li&gt;&lt;a href=&quot;#tests&quot;&gt;&lt;span&gt;04&lt;/span&gt;Тестирование и диагностика&lt;/a&gt;&lt;/li&gt;
@@ -4130,6 +4139,19 @@ Get-FileHash .\rust\USB-Audit-Installer.exe -Algorithm SHA256&lt;/code&gt;&lt;/p
     &quot;fact&quot;: &quot;До исправления служба остановилась. После исправления сохранила предыдущий HTML и обновила его без ручного запуска. 4 событий 4663 сопоставлены с сеансом. Направления и оба пути копирования подтверждены.&quot;,
     &quot;status&quot;: &quot;PASS&quot;,
     &quot;proof&quot;: &quot;SHA-256 контрольных файлов совпал при копировании в обе стороны. В HTML найдено уведомление об удалении. Создание, открытие и удаление тестового архива прошли. Перезапуск сохранил 404 прежних записей. После перезапуска в журнале 408 записей. Повторных идентификаторов исходных событий не обнаружено. Edge 84.0.522.52 отобразил фактический журнал. Для тома, который был смонтирован в момент включения аудита, Windows начала выдавать события 4663 после повторного подключения. Мастер показывает это действие теперь и тогда, когда HotPlugSecureOpen уже был включён.&quot;,
+    &quot;refs&quot;: [],
+    &quot;proofFile&quot;: null
+  },
+  {
+    &quot;id&quot;: &quot;UA-23&quot;,
+    &quot;title&quot;: &quot;2.0.3 &#183; Учётные записи в журнале переносов&quot;,
+    &quot;time&quot;: &quot;06.12.2026, UTC+8&quot;,
+    &quot;env&quot;: &quot;ВМ Windows 10 x64 Test USB, Windows PowerShell 5.1, физический накопитель Samsung USB_STRELEC.&quot;,
+    &quot;run&quot;: &quot;Скопировали контрольные файлы в обе стороны и сверили SHA-256. В отчёте нашли обе строки переноса. По номерам из отчёта прочитали исходные записи Security.&quot;,
+    &quot;expected&quot;: &quot;В каждой строке показана учётная запись подтверждённого файлового обращения. SID и имя совпадают с событием 4663. Разные SID или отсутствие подходящего события оставляют поле неопределённым.&quot;,
+    &quot;fact&quot;: &quot;Имя и SID совпали с исходными событиями Windows для обоих направлений. Контрольные файлы совпали побайтово по SHA-256.&quot;,
+    &quot;status&quot;: &quot;PASS&quot;,
+    &quot;proof&quot;: &quot;Автоматическая проверка на Windows PowerShell 5.1 подтвердила три сценария: посторонний процесс и устаревшее событие исключены, подходящая запись содержит имя и номер события, конфликт SID исключает назначение учётной записи. В отчёте указывается, какая сторона переноса подтверждена. Прежние записи без этих сведений сохраняются в исходном виде.&quot;,
     &quot;refs&quot;: [],
     &quot;proofFile&quot;: null
   }
@@ -5280,7 +5302,8 @@ try {
                  &quot;3cc94fc91d248969a7dc677acebe2b9329984cb3eb11258c8931f39fb31efac4&quot;:  &quot;2.0.0-alpha.3&quot;,
                  &quot;fe9565fed16404c3a9f33abc9449da869b1217616b90fd7e40a768e1df1b3932&quot;:  &quot;2.0.0-alpha.4&quot;,
                  &quot;09bfd8e77fb6bbfbe1566f7f038c911967954904b56999c044637450d0779d60&quot;:  &quot;2.0.0&quot;,
-                 &quot;3ce9d2eb56ee515391bf8ee30e7967e630acc88c0fb2b2ab61fe8c98b246883d&quot;:  &quot;2.0.1&quot;
+                 &quot;3ce9d2eb56ee515391bf8ee30e7967e630acc88c0fb2b2ab61fe8c98b246883d&quot;:  &quot;2.0.1&quot;,
+                 &quot;2dfa044380713140142787bec958cc4b84c0afef7e9cfe1aa3807a4a9b8ed302&quot;:  &quot;2.0.2&quot;
              }
 }
 </code></pre></details>
@@ -5962,7 +5985,7 @@ try {
                             $nt=$alias+$nt.Substring(2)
                         }
                         $trace.Audit($nt,[Convert]::ToInt32($hint.processId,16),[DateTimeOffset]::Parse($hint.time).UtcTicks,
-                            [Convert]::ToInt32($hint.accessMask,16),[long]$hint.recordId)
+                            [Convert]::ToInt32($hint.accessMask,16),[long]$hint.recordId,[string]$hint.account,[string]$hint.actorSid)
                     }
                     $observations=@(
                         foreach ($o in $trace.DrainShell()) {
@@ -5970,9 +5993,10 @@ try {
                                 time=[datetime]::new($o.Ticks,[DateTimeKind]::Utc).ToString(&#39;o&#39;);pid=$o.ProcessId}
                         }
                         foreach ($o in $trace.Drain()) {
-                            [pscustomobject]@{kind=&#39;pair&#39;;operation=&#39;&#39;;from=$o.SourceNt;to=$o.DestinationNt
-                                time=[datetime]::new($o.WriteTicks,[DateTimeKind]::Utc).ToString(&#39;o&#39;)
-                                securityReadId=$o.SecurityReadId;securityWriteId=$o.SecurityWriteId;kernelWrite=$o.HasKernelWrite;readTime=[datetime]::new($o.ReadTicks,[DateTimeKind]::Utc).ToString(&#39;o&#39;);pid=$o.ProcessId}
+                            [pscustomobject]@{kind=&#39;pair&#39;;operation=&#39;&#39;;from=$o.Pair.SourceNt;to=$o.Pair.DestinationNt
+                                time=[datetime]::new($o.Pair.WriteTicks,[DateTimeKind]::Utc).ToString(&#39;o&#39;)
+                                account=$o.Account;actorSid=$o.ActorSid;accountAccess=$o.Access;accountRecords=$o.Records
+                                securityReadId=$o.Pair.SecurityReadId;securityWriteId=$o.Pair.SecurityWriteId;kernelWrite=$o.Pair.HasKernelWrite;readTime=[datetime]::new($o.Pair.ReadTicks,[DateTimeKind]::Utc).ToString(&#39;o&#39;);pid=$o.Pair.ProcessId}
                         }
                     )
                     if ($trace.TakeLoss() -or $trace.TakeShellLoss()) { $warning=&#39;ETW reported lost file events.&#39; }
@@ -6029,11 +6053,24 @@ public sealed class UsbRustObserver : IDisposable {
     public void UpdateRoots(string[] usb,string[] local){
         inbound.UpdateRoots(usb,local);outbound.UpdateRoots(local,usb);shell.UpdateRoots(usb,local);
     }
-    sealed class ReadRef { public string Path; public int Pid; public long Ticks, Number; }
-    readonly List&lt;ReadRef&gt; audited = new List&lt;ReadRef&gt;();
-    public void Audit(string path,int process,long ticks,int mask,long number) {
+    sealed class AuditRef {
+        public string Path, Account, ActorSid;
+        public int ProcessId, Mask;
+        public long Ticks, Number;
+    }
+    public sealed class Observation {
+        public UsbAuditTransferMatcher.Pair Pair;
+        public string Account, ActorSid, Access;
+        public long[] Records;
+    }
+    readonly List&lt;AuditRef&gt; audited = new List&lt;AuditRef&gt;();
+    public void Audit(string path,int process,long ticks,int mask,long number,string account,string actorSid) {
         audited.RemoveAll(e=&gt;e.Ticks&lt;DateTime.UtcNow.AddSeconds(-55).Ticks);
-        if((mask&amp;1)!=0 &amp;&amp; audited.Count&lt;4096) {audited.Add(new ReadRef {Path=path,Pid=process,Ticks=ticks,Number=number});inbound.RecordAuditedRead(path,process,ticks);outbound.RecordAuditedRead(path,process,ticks);}
+        if((mask&amp;7)!=0 &amp;&amp; audited.Count&lt;4096) {
+            audited.Add(new AuditRef { Path=path,ProcessId=process,Ticks=ticks,Number=number,
+                Mask=mask,Account=account,ActorSid=actorSid });
+        }
+        if((mask&amp;1)!=0) {inbound.RecordAuditedRead(path,process,ticks);outbound.RecordAuditedRead(path,process,ticks);}
         if((mask&amp;6)!=0) {inbound.RecordAuditedUsbWrite(path,process,ticks,number);outbound.RecordAuditedUsbWrite(path,process,ticks,number);}
     }
     public string Counters(){return inbound.Statistics()+&quot; / &quot;+outbound.Statistics();}
@@ -6042,15 +6079,37 @@ public sealed class UsbRustObserver : IDisposable {
     public bool TakeLoss(){return inbound.TakeLoss() | outbound.TakeLoss();}
     public bool TakeShellLoss(){return shell.TakeLoss();}
     public UsbAuditShellOperation[] DrainShell(){return shell.Drain();}
-    public UsbAuditTransferMatcher.Pair[] Drain(){
+    public Observation[] Drain(){
         var now=DateTime.UtcNow.Ticks;
-        var pairs=inbound.Drain(now).Concat(outbound.Drain(now)).ToArray();
-        foreach(var pair in pairs){
-            var source=audited.FindLast(r=&gt;r.Pid==pair.ProcessId &amp;&amp; r.Ticks==pair.ReadTicks &amp;&amp;
-                String.Equals(r.Path,pair.SourceNt,StringComparison.OrdinalIgnoreCase));
-            if(source!=null)pair.SecurityReadId=source.Number;
-        }
-        return pairs;
+        return inbound.Drain(now).Concat(outbound.Drain(now)).Select(WithAuditIdentity).ToArray();
+    }
+    Observation WithAuditIdentity(UsbAuditTransferMatcher.Pair pair) {
+        var result=new Observation { Pair=pair };
+        var source=audited.FindLast(e=&gt;e.ProcessId==pair.ProcessId &amp;&amp; e.Ticks==pair.ReadTicks &amp;&amp;
+            (e.Mask&amp;1)!=0 &amp;&amp; String.Equals(e.Path,pair.SourceNt,StringComparison.OrdinalIgnoreCase));
+        if(source!=null) pair.SecurityReadId=source.Number;
+
+        // Only use successful Windows 4663 records for the same process, file and access.
+        // A short timing window joins the Security record to its corresponding ETW operation.
+        var candidates=audited.Where(e=&gt;e.ProcessId==pair.ProcessId &amp;&amp; (
+            MatchesAccess(e,pair.SourceNt,pair.ReadTicks,1,pair.SecurityReadId) ||
+            MatchesAccess(e,pair.DestinationNt,pair.WriteTicks,6,pair.SecurityWriteId))).ToArray();
+        if(candidates.Length==0 || candidates.Any(e=&gt;String.IsNullOrWhiteSpace(e.ActorSid) ||
+            String.IsNullOrWhiteSpace(e.Account))) return result;
+        var identity=candidates[0];
+        if(candidates.Any(e=&gt;!String.Equals(e.ActorSid,identity.ActorSid,StringComparison.OrdinalIgnoreCase)))
+            return result;
+        result.Account=identity.Account;
+        result.ActorSid=identity.ActorSid;
+        bool read=candidates.Any(e=&gt;MatchesAccess(e,pair.SourceNt,pair.ReadTicks,1,pair.SecurityReadId));
+        bool write=candidates.Any(e=&gt;MatchesAccess(e,pair.DestinationNt,pair.WriteTicks,6,pair.SecurityWriteId));
+        result.Access=read &amp;&amp; write ? &quot;readWrite&quot; : (read ? &quot;read&quot; : &quot;write&quot;);
+        result.Records=candidates.Select(e=&gt;e.Number).Distinct().OrderBy(n=&gt;n).ToArray();
+        return result;
+    }
+    static bool MatchesAccess(AuditRef entry,string path,long ticks,int mask,long recordId) {
+        return (entry.Mask&amp;mask)!=0 &amp;&amp; String.Equals(entry.Path,path,StringComparison.OrdinalIgnoreCase) &amp;&amp;
+            (entry.Number==recordId || Math.Abs(entry.Ticks-ticks)&lt;=TimeSpan.TicksPerSecond);
     }
     public void Dispose(){trace.Dispose();}
 }
@@ -8856,7 +8915,7 @@ function groupChanges(s){
     // Также часть исходных событий может попасть в соседний архив.
     for(const t of s.transfers){
         if(t.direction===&#39;toUsb&#39; &amp;&amp; !shown.has(t))
-            visible.push({time:t.time,path:t.destination,account:t.evidence===&#39;observedMatchingContent&#39;?&#39;&#39;:t.account,
+            visible.push({time:t.time,path:t.destination,account:t.evidence===&#39;observedMatchingContent&#39; || t.accountAccess===&#39;read&#39;?&#39;&#39;:t.account,
                 process:t.evidence===&#39;observedMatchingContent&#39;?&#39;&#39;:t.process,toUsb:new Set([t])});
     }
     return visible.sort((a,b)=&gt;b.time-a.time);
@@ -9273,7 +9332,11 @@ function drawTransfers(){
             const digest=el(&#39;details&#39;),summary=el(&#39;summary&#39;,&#39;SHA-256&#39;);
             digest.append(summary,el(&#39;span&#39;,e.sha256,&#39;mono&#39;));basis.append(digest);
         }else if(paired)basis.append(el(&#39;div&#39;,kernelCopy(e)?kernelObservation(e):&#39;Совпали признаки чтения и записи&#39;,&#39;small&#39;));
-        const who=cell(tr,e.account || &#39;—&#39;);
+        const who=cell(tr,e.account || &#39;Не определена&#39;);
+        if(e.account &amp;&amp; Array.isArray(e.accountRecordIds) &amp;&amp; e.accountRecordIds.length){
+            const access={read:&#39;Чтение источника&#39;,write:&#39;Запись назначения&#39;,readWrite:&#39;Чтение и запись&#39;}[e.accountAccess];
+            if(access)who.append(el(&#39;div&#39;,access+&#39; &#183; Security 4663 № &#39;+e.accountRecordIds.join(&#39;, &#39;),&#39;small&#39;));
+        }
         if(e.process)who.append(el(&#39;div&#39;,e.process,&#39;mono&#39;));
         if((kernelCopy(e) || shell) &amp;&amp; e.processId)who.append(el(&#39;div&#39;,&#39;PID &#39;+e.processId,&#39;small&#39;));
         if(observed)who.append(el(&#39;div&#39;,Array.isArray(e.sourceRecordIds) &amp;&amp; e.sourceRecordIds.length&gt;1 ?

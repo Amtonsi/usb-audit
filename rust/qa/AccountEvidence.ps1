@@ -1,0 +1,37 @@
+﻿param([string]$repo=(Split-Path (Split-Path $PSScriptRoot -Parent) -Parent))
+$ErrorActionPreference='Stop'
+Add-Type -Path @((Join-Path $repo 'src/KernelFileTrace.cs'),(Join-Path $repo 'src/KernelTransferMatcher.cs'),(Join-Path $repo 'rust/TraceObserver.cs'))
+$observer=[Runtime.Serialization.FormatterServices]::GetUninitializedObject([UsbRustObserver])
+$flags=[Reflection.BindingFlags]'Instance,NonPublic'
+$field=[UsbRustObserver].GetField('audited',$flags)
+$list=[Activator]::CreateInstance($field.FieldType)
+$field.SetValue($observer,$list)
+$type=$field.FieldType.GetGenericArguments()[0]
+$method=[UsbRustObserver].GetMethod('WithAuditIdentity',$flags)
+$pair=New-Object 'UsbAuditTransferMatcher+Pair'
+$pair.ProcessId=42
+$pair.ReadTicks=100000000
+$pair.WriteTicks=105000000
+$pair.SourceNt='\Device\HarddiskVolume1\source.txt'
+$pair.DestinationNt='\Device\HarddiskVolume2\dest.txt'
+function AddRef($process,$path,$ticks,$mask,$number,$sid,$account){
+ $entry=[Activator]::CreateInstance($type,$true)
+ $entry.ProcessId=$process
+ $entry.Path=$path
+ $entry.Ticks=[long]$ticks
+ $entry.Mask=$mask
+ $entry.Number=[long]$number
+ $entry.ActorSid=$sid
+ $entry.Account=$account
+ $list.Add($entry)
+}
+AddRef 41 $pair.SourceNt $pair.ReadTicks 1 81 'S-1-5-30' 'LAB\Unrelated'
+AddRef 42 $pair.SourceNt ($pair.ReadTicks-11000000) 1 82 'S-1-5-31' 'LAB\TooOld'
+if($method.Invoke($observer,@($pair.PSObject.BaseObject)).Account){throw 'An unrelated event supplied an identity'}
+AddRef 42 $pair.DestinationNt ($pair.WriteTicks-1000) 2 83 'S-1-5-32' 'LAB\Operator'
+$one=$method.Invoke($observer,@($pair.PSObject.BaseObject))
+if($one.Account -cne 'LAB\Operator' -or $one.Access -ne 'write' -or $one.Records[0] -ne 83){throw 'A valid event did not supply identity and evidence'}
+AddRef 42 $pair.SourceNt ($pair.ReadTicks-1500) 1 84 'S-1-5-33' 'LAB\Other'
+if($method.Invoke($observer,@($pair.PSObject.BaseObject)).Account){throw 'A conflict supplied an identity'}
+'PASS: unrelated evidence, matched write, conflicting accounts'
+

@@ -25,7 +25,7 @@ try {
                             $nt=$alias+$nt.Substring(2)
                         }
                         $trace.Audit($nt,[Convert]::ToInt32($hint.processId,16),[DateTimeOffset]::Parse($hint.time).UtcTicks,
-                            [Convert]::ToInt32($hint.accessMask,16),[long]$hint.recordId)
+                            [Convert]::ToInt32($hint.accessMask,16),[long]$hint.recordId,[string]$hint.account,[string]$hint.actorSid)
                     }
                     $observations=@(
                         foreach ($o in $trace.DrainShell()) {
@@ -33,9 +33,10 @@ try {
                                 time=[datetime]::new($o.Ticks,[DateTimeKind]::Utc).ToString('o');pid=$o.ProcessId}
                         }
                         foreach ($o in $trace.Drain()) {
-                            [pscustomobject]@{kind='pair';operation='';from=$o.SourceNt;to=$o.DestinationNt
-                                time=[datetime]::new($o.WriteTicks,[DateTimeKind]::Utc).ToString('o')
-                                securityReadId=$o.SecurityReadId;securityWriteId=$o.SecurityWriteId;kernelWrite=$o.HasKernelWrite;readTime=[datetime]::new($o.ReadTicks,[DateTimeKind]::Utc).ToString('o');pid=$o.ProcessId}
+                            [pscustomobject]@{kind='pair';operation='';from=$o.Pair.SourceNt;to=$o.Pair.DestinationNt
+                                time=[datetime]::new($o.Pair.WriteTicks,[DateTimeKind]::Utc).ToString('o')
+                                account=$o.Account;actorSid=$o.ActorSid;accountAccess=$o.Access;accountRecords=$o.Records
+                                securityReadId=$o.Pair.SecurityReadId;securityWriteId=$o.Pair.SecurityWriteId;kernelWrite=$o.Pair.HasKernelWrite;readTime=[datetime]::new($o.Pair.ReadTicks,[DateTimeKind]::Utc).ToString('o');pid=$o.Pair.ProcessId}
                         }
                     )
                     if ($trace.TakeLoss() -or $trace.TakeShellLoss()) { $warning='ETW reported lost file events.' }

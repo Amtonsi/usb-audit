@@ -236,7 +236,7 @@ function groupChanges(s){
     // Также часть исходных событий может попасть в соседний архив.
     for(const t of s.transfers){
         if(t.direction==='toUsb' && !shown.has(t))
-            visible.push({time:t.time,path:t.destination,account:t.evidence==='observedMatchingContent'?'':t.account,
+            visible.push({time:t.time,path:t.destination,account:t.evidence==='observedMatchingContent' || t.accountAccess==='read'?'':t.account,
                 process:t.evidence==='observedMatchingContent'?'':t.process,toUsb:new Set([t])});
     }
     return visible.sort((a,b)=>b.time-a.time);
@@ -653,7 +653,11 @@ function drawTransfers(){
             const digest=el('details'),summary=el('summary','SHA-256');
             digest.append(summary,el('span',e.sha256,'mono'));basis.append(digest);
         }else if(paired)basis.append(el('div',kernelCopy(e)?kernelObservation(e):'Совпали признаки чтения и записи','small'));
-        const who=cell(tr,e.account || '—');
+        const who=cell(tr,e.account || 'Не определена');
+        if(e.account && Array.isArray(e.accountRecordIds) && e.accountRecordIds.length){
+            const access={read:'Чтение источника',write:'Запись назначения',readWrite:'Чтение и запись'}[e.accountAccess];
+            if(access)who.append(el('div',access+' · Security 4663 № '+e.accountRecordIds.join(', '),'small'));
+        }
         if(e.process)who.append(el('div',e.process,'mono'));
         if((kernelCopy(e) || shell) && e.processId)who.append(el('div','PID '+e.processId,'small'));
         if(observed)who.append(el('div',Array.isArray(e.sourceRecordIds) && e.sourceRecordIds.length>1 ?

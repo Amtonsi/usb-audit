@@ -124,7 +124,7 @@ try {
     [void][IO.Directory]::CreateDirectory($legacy)
     [void][IO.Directory]::CreateDirectory($rust)
     $catalog=Get-Content -LiteralPath (Join-Path $project 'Installed-Releases.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-    Require ($catalog.legacy.Count -eq 14 -and @($catalog.rust.PSObject.Properties).Count -eq 6) 'Historical releases missing from catalog'
+    Require ($catalog.legacy.Count -eq 14 -and @($catalog.rust.PSObject.Properties).Count -eq 7) 'Historical releases missing from catalog'
     $body=(Get-Item Function:\Get-InstalledVersions).ScriptBlock.ToString().Replace('$PSScriptRoot', '$fixture')
     Set-Item Function:\Get-InstalledVersions ([scriptblock]::Create($body))
     function Assert-ProtectedPath {param($Target)}

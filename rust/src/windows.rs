@@ -135,7 +135,7 @@ fn collect(root: &Path, stop: mpsc::Receiver<()>, ready: impl FnOnce() -> Result
             Err(_) => {}
         }
         hints=rows.iter().filter(|r|(r["type"]=="file" || r["type"]=="_localHint") && r["windowsEvent"]["eventId"]==4663 && r["processId"].is_string())
-            .map(|r|serde_json::json!({"path":r["path"],"accessMask":r["accessMask"],"time":r["time"],"recordId":r["recordId"],"processId":r["processId"]})).collect();
+            .map(|r|serde_json::json!({"path":r["path"],"accessMask":r["accessMask"],"account":r["account"],"actorSid":r["actorSid"],"time":r["time"],"recordId":r["recordId"],"processId":r["processId"]})).collect();
         rows.retain(|r| r["type"] != "_localHint");
         let transfers = destinations.update(&next, &rows, now);
         rows.extend(transfers);
@@ -189,9 +189,12 @@ fn local_hint(
     if mask & 7 == 0 {
         return None;
     }
+    let account = [f("SubjectDomainName"),f("SubjectUserName")].into_iter().filter(|value| !value.is_empty()).collect::<Vec<_>>().join("\\");
     Some(
         serde_json::json!({"type":"_localHint","path":format!("{}{}",mount,&path[prefix.len()..]),"time":event.anchor.time,
-        "recordId":event.anchor.number,"processId":f("ProcessId"),"accessMask":f("AccessMask"),"windowsEvent":{"eventId":event.id}}),
+        "recordId":event.anchor.number,"processId":f("ProcessId"),"accessMask":f("AccessMask"),
+        "account": account,
+        "actorSid":f("SubjectUserSid"),"windowsEvent":{"eventId":event.id}}),
     )
 }
 
