@@ -3,8 +3,10 @@ use redb::{Database, ReadableTable, ReadableTableMetadata, TableDefinition};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
+    collections::BTreeMap,
     fs::File,
     io::{BufRead, BufReader, BufWriter, Write},
+    ops::Range,
     path::Path,
 };
 
@@ -17,6 +19,36 @@ const IMPORTS: TableDefinition<&str, u64> = TableDefinition::new("imports");
 const PENDING_DELETIONS: TableDefinition<&str, u8> = TableDefinition::new("pending_archive_deletions");
 
 pub struct Store(Database);
+
+#[derive(Clone, Copy)]
+pub enum ReportScope<'a> {
+    All,
+    Active,
+    Archive(&'a str),
+}
+
+pub struct ReportSection {
+    pub name: String,
+    ranges: Vec<Range<u64>>,
+}
+
+pub struct ReportSnapshot {
+    read: redb::ReadTransaction,
+    pub sections: Vec<ReportSection>,
+}
+
+impl ReportSnapshot {
+    pub fn write_rows(&self, section: &ReportSection, out: &mut impl Write) -> Result<()> {
+        let journal = self.read.open_table(JOURNAL)?;
+        for keys in &section.ranges {
+            for row in journal.range(keys.clone())? {
+                let (_, value) = row?;
+                writeln!(out, "{}", value.value())?;
+            }
+        }
+        Ok(())
+    }
+}
 
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
@@ -274,36 +306,77 @@ impl Store {
         Ok(())
     }
 
-    pub fn stage_reports(&self, dir: &Path) -> Result<()> {
+    pub fn report_snapshot(&self, scope: ReportScope<'_>) -> Result<ReportSnapshot> {
         let read = self.0.begin_read()?;
-        let table = read.open_table(JOURNAL)?;
-        let groups = read.open_table(GROUPS)?;
-        let mut active = BufWriter::new(File::create_new(dir.join("Active/events.jsonl"))?);
-        let mut current: Option<(String, BufWriter<File>)> = None;
-        for row in table.iter()? {
-            let (k, v) = row?;
-            if let Some(group) = groups.get(k.value())? {
-                let name = group.value();
-                if current.as_ref().map(|(s, _)| s.as_str()) != Some(name) {
-                    if let Some((_, mut f)) = current.take() {
-                        f.flush()?
-                    }
-                    let file = File::options()
-                        .append(true)
-                        .create(true)
-                        .open(dir.join("Archive").join(name))?;
-                    current = Some((name.to_owned(), BufWriter::new(file)));
+        let sections = {
+            let journal = read.open_table(JOURNAL)?;
+            let groups = read.open_table(GROUPS)?;
+            let include_active = !matches!(scope, ReportScope::Archive(_));
+            let mut active = ReportSection {
+                name: "Active/events.jsonl".into(),
+                ranges: Vec::new(),
+            };
+            let mut archives = BTreeMap::<String, ReportSection>::new();
+            let mut runs: Vec<(String, Range<u64>)> = Vec::new();
+            let mut next = 0;
+            for entry in groups.iter()? {
+                let (key, group) = entry?;
+                let key = key.value();
+                if include_active && next < key {
+                    active.ranges.push(next..key);
                 }
-                writeln!(current.as_mut().unwrap().1, "{}", v.value())?;
-            } else {
-                writeln!(active, "{}", v.value())?;
+                next = key.checked_add(1).context("Номер записи журнала")?;
+                let name = group.value();
+                if matches!(scope, ReportScope::Active) {
+                    continue;
+                }
+                if let Some((previous, range)) = runs.last_mut() {
+                    if previous == name && range.end == key {
+                        range.end = next;
+                        continue;
+                    }
+                }
+                runs.push((name.to_owned(), key..next));
             }
-        }
-        if let Some((_, mut f)) = current {
-            f.flush()?
-        }
-        active.flush()?;
-        Ok(())
+            if include_active {
+                if let Some((key, _)) = journal.last()? {
+                    let end = key.value().checked_add(1).context("Номер записи журнала")?;
+                    if next < end {
+                        active.ranges.push(next..end);
+                    }
+                }
+            }
+            let requested = match scope {
+                ReportScope::Archive(name) => Some(name.to_lowercase()),
+                _ => None,
+            };
+            for (name, range) in runs {
+                if !Path::new(&name)
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("jsonl"))
+                {
+                    continue;
+                }
+                let normalized = name.to_lowercase();
+                if requested.as_ref().is_some_and(|name| name != &normalized) {
+                    continue;
+                }
+                let section = archives.entry(normalized).or_insert_with(|| ReportSection {
+                    name: format!("Archive/{name}"),
+                    ranges: Vec::new(),
+                });
+                section.ranges.push(range);
+            }
+            if matches!(scope, ReportScope::Archive(_)) && archives.is_empty() {
+                bail!("Архив отсутствует в журнале");
+            }
+            include_active
+                .then_some(active)
+                .into_iter()
+                .chain(archives.into_values())
+                .collect()
+        };
+        Ok(ReportSnapshot { read, sections })
     }
 
     pub fn export(&self, path: &Path) -> Result<u64> {

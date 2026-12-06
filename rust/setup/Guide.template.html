@@ -36,7 +36,7 @@ code,pre{font: .88rem/1.45 Consolas,"Courier New",monospace}pre{padding:1rem;bac
 <body>
 <header class="top"><strong>USB-Audit</strong><nav aria-label="Навигация"><a href="#contents">Содержание</a><a href="#install">Установка</a><a href="#listing">Листинг</a><a href="https://github.com/Amtonsi">GitHub</a></nav></header>
 <main>
-<section class="cover" aria-labelledby="cover-title"><div class="cover-frame"><div class="cover-mark" aria-hidden="true">USB</div><div class="cover-title"><div class="edition-label">Windows 10 и 11 x64</div><h1 id="cover-title">USB-Audit</h1><p>Руководство и исходный код</p><p>2.0.0-alpha.3 · Amtonsi</p></div></div></section>
+<section class="cover" aria-labelledby="cover-title"><div class="cover-frame"><div class="cover-mark" aria-hidden="true">USB</div><div class="cover-title"><div class="edition-label">Windows 10 и 11 x64</div><h1 id="cover-title">USB-Audit</h1><p>Руководство и исходный код</p><p>2.0.0-alpha.4 · Amtonsi</p></div></div></section>
 <section id="contents" class="contents"><div class="contents-inner"><h2>Содержание</h2><nav aria-label="Главы"><ol>
 <li><a href="#architecture"><span>01</span>Назначение, Rust и алгоритм</a></li><li><a href="#install"><span>02</span>Установка и первый запуск</a></li>
 <li><a href="#report"><span>03</span>Журнал и файловые операции</a></li><li><a href="#tests"><span>04</span>Тестирование и диагностика</a></li>
@@ -73,7 +73,7 @@ code,pre{font: .88rem/1.45 Consolas,"Courier New",monospace}pre{padding:1rem;bac
 <tr><td>Удаление</td><td>Использование права DELETE означает использование права. Исчезновение имени в каталоге фиксируется отдельным уведомлением.</td></tr>
 <tr><td>Отказ доступа к СНИ</td><td>Запись «Доступ к СНИ запрещён» появляется при обнаружении признаков отказа Windows. Набор событий зависит от способа блокировки.</td></tr>
 </tbody></table>
-<p>При потере части исходных событий журнал отмечает разрыв. Сохранённый HTML отражает момент создания копии.</p>
+<p>При потере части исходных событий журнал отмечает разрыв. Служба формирует HTML напрямую из снимка базы, включая активный журнал и архивы. Сохранённый HTML отражает момент создания копии.</p>
 </div></section>
 
 <section class="chapter" id="tests"><header class="chapter-head"><small>Глава 04</small><h2>Тестирование и диагностика</h2></header><div class="body">

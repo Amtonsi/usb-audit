@@ -1,5 +1,5 @@
 use crate::{eventlog, model::notice, store::Store};
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result};
 use chrono::Utc;
 use std::{
     ffi::OsString,
@@ -21,8 +21,6 @@ use windows_service::{
 };
 
 const NAME: &str = "UsbAuditRust";
-const REPORT: &str = include_str!("../../src/Report.ps1");
-const VIEWER: &str = include_str!("../../src/viewer.html");
 
 pub(crate) fn powershell() -> Result<Command> {
     // Служба получает SystemRoot от SCM. Рабочая папка и исполняемый файл заданы явно.
@@ -41,49 +39,6 @@ pub(crate) fn powershell() -> Result<Command> {
             "-File",
         ]);
     Ok(command)
-}
-
-pub fn report(root: &Path, store: &Store, output: &Path, scope: Option<&str>) -> Result<()> {
-    let stage = root
-        .join("Runtime")
-        .join(format!("report-{}", uuid::Uuid::new_v4()));
-    fs::create_dir(&stage)?;
-    let result = (|| {
-        let data = stage.join("Data");
-        fs::create_dir_all(data.join("Active"))?;
-        fs::create_dir(data.join("Archive"))?;
-        store.stage_reports(&data)?;
-        fs::write(stage.join("Report.ps1"), REPORT)?;
-        fs::write(stage.join("viewer.html"), VIEWER)?;
-        let mut cmd = powershell()?;
-        cmd.arg(stage.join("Report.ps1"))
-            .arg("-DataRoot")
-            .arg(data)
-            .arg("-OutputPath")
-            .arg(output)
-            .arg("-NoOpen");
-        match scope {
-            None => {
-                cmd.arg("-RequireComplete");
-            }
-            Some("") => {
-                cmd.arg("-ActiveOnly");
-            }
-            Some(name) => {
-                cmd.arg("-ArchiveName").arg(name);
-            }
-        }
-        let result = cmd.output()?;
-        if !result.status.success() {
-            bail!(
-                "Формирование HTML: {}",
-                String::from_utf8_lossy(&result.stderr).trim()
-            );
-        }
-        Ok(())
-    })();
-    let cleanup = fs::remove_dir_all(stage);
-    result.and_then(|()| Ok(cleanup?))
 }
 
 pub fn observe_for(root: &Path, seconds: u64) -> Result<()> {
@@ -189,7 +144,11 @@ fn collect(root: &Path, stop: mpsc::Receiver<()>, ready: impl FnOnce() -> Result
         state = next;
         dirty |= !rows.is_empty();
         if dirty {
-            match report(root, &store, &root.join("Reports/USB-Audit.html"), None) {
+            match crate::report::write(
+                &store,
+                &root.join("Reports/USB-Audit.html"),
+                crate::store::ReportScope::All,
+            ) {
                 Ok(()) => dirty = false,
                 Err(error) => {
                     fs::write(root.join("Runtime/report-error.txt"), format!("{error:#}"))?;
@@ -419,7 +378,7 @@ mod cursor_tests {
                 vec![]
             })
         };
-        assert!(scan_with(&mut s, now, &[], &[], query, |_, _, _| bail!(
+        assert!(scan_with(&mut s, now, &[], &[], query, |_, _, _| anyhow::bail!(
             "test failure"
         ))
         .is_err());

@@ -191,13 +191,16 @@ fn archive_rotation_preserves_counts_and_scope() {
             &[json!({"type":"status","uid":"active"})],
         )
         .unwrap();
-        let stage = root.join("stage");
-        for d in ["Archive", "Active"] {
-            std::fs::create_dir_all(stage.join(d)).unwrap();
-        }
-        db.stage_reports(&stage).unwrap();
-        let active = std::fs::read_to_string(stage.join("Active/events.jsonl")).unwrap();
-        let archived = std::fs::read_to_string(stage.join("Archive").join(&name)).unwrap();
+        let snapshot = db.report_snapshot(crate::store::ReportScope::All).unwrap();
+        let rows = |section: &crate::store::ReportSection| {
+            let mut json = Vec::new();
+            snapshot.write_rows(section, &mut json).unwrap();
+            String::from_utf8(json).unwrap()
+        };
+        assert_eq!(snapshot.sections[0].name, "Active/events.jsonl");
+        assert_eq!(snapshot.sections[1].name, format!("Archive/{name}"));
+        let active = rows(&snapshot.sections[0]);
+        let archived = rows(&snapshot.sections[1]);
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&active).unwrap()["uid"],
             "active"

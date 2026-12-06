@@ -1,6 +1,8 @@
 #[cfg(windows)]
 mod eventlog;
 mod model;
+#[cfg(windows)]
+mod report;
 mod store;
 #[cfg(windows)]
 mod windows;
@@ -132,18 +134,17 @@ fn main() -> Result<()> {
         Some("export") => println!("exported={}", store.export(&path)?),
         Some("report" | "report-active" | "report-archive") => {
             #[cfg(windows)]
-            windows::report(
-                &std::path::absolute(&root)?,
+            report::write(
                 &store,
-                &std::path::absolute(&path)?,
-                if command == "report-active" {
-                    Some("")
-                } else {
-                    archive.as_deref()
+                &path,
+                match archive.as_deref() {
+                    Some(name) => store::ReportScope::Archive(name),
+                    None if command == "report-active" => store::ReportScope::Active,
+                    None => store::ReportScope::All,
                 },
             )?;
             #[cfg(not(windows))]
-            bail!("Генератор HTML использует Windows PowerShell");
+            bail!("Формирование HTML требует Windows");
         }
         _ => unreachable!(),
     }
