@@ -237,11 +237,16 @@ impl State {
             return None;
         }
         let mask = u32::from_str_radix(field("AccessMask").trim_start_matches("0x"), 16).ok()?;
+        let account = [field("SubjectDomainName"), field("SubjectUserName")]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join("\\");
         let Some(session) = self.owner(path, event.anchor.time) else {
             return (event.task == 12812 && mask & 0x10067 != 0).then(|| json!({
                 "type":"status","kind":"unboundFile","time":event.anchor.time,"uid":uid,
                 "message":"Обращение к съёмному носителю без достоверной привязки к сеансу.",
-                "windowsEvent":source,"path":path,"process":field("ProcessName"),"account":field("SubjectUserName"),"actorSid":field("SubjectUserSid"),"accessMask":field("AccessMask")
+                "windowsEvent":source,"path":path,"process":field("ProcessName"),"account":account,"actorSid":field("SubjectUserSid"),"accessMask":field("AccessMask")
             }));
         };
         let normalized = normalize(path);
@@ -251,11 +256,6 @@ impl State {
             .iter()
             .flat_map(|v| &v.paths)
             .any(|base| normalize(base) == normalized);
-        let account = [field("SubjectDomainName"), field("SubjectUserName")]
-            .into_iter()
-            .filter(|s| !s.is_empty())
-            .collect::<Vec<_>>()
-            .join("\\");
         if event.id == 4656
             && event.failure
             && root

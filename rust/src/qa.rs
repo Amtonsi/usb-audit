@@ -83,6 +83,15 @@ fn file_access_evidence() {
         assert_eq!(r["windowsEvent"]["recordId"], 987);
         assert_eq!(r["account"], "tester");
         assert_eq!(r["process"], "test.exe");
+
+        let mut gap = ev;
+        gap.anchor.time = t(4);
+        gap.fields.insert("SubjectDomainName".into(), "WORKSTATION".into());
+        let row = s.map(&gap).unwrap();
+        assert_eq!(row["kind"], "unboundFile");
+        assert_eq!(row["account"], r"WORKSTATION\tester");
+        assert!(row.get("session").is_none());
+        assert_eq!(row["windowsEvent"]["recordId"], 987);
     }
 }
 #[test]

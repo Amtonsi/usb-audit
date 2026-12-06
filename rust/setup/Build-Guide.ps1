@@ -12,6 +12,7 @@ $source=@(
     'rust/setup/Guide-evidence.json'
     'rust/setup/Setup.cs'
     'rust/setup/Reader.cs'
+    'rust/setup/ReportFile.cs'
     'rust/Manage-Service.ps1'
     'rust/Inventory.ps1'
     'rust/TraceBridge.ps1'

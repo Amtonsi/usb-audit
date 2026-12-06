@@ -124,6 +124,59 @@ function Enable-ManagedAuditPolicy([string]$RegistryKey) {
     }
 }
 
+# Some Windows 10 builds need this storage setting before they emit removable-media audit events.
+$storageAuditKey='HKLM:\SYSTEM\CurrentControlSet\Control\Storage'
+$storageAuditValue='HotPlugSecureOpen'
+function Read-WindowsUsbAudit {
+    $storage=[Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Control\Storage')
+    if(!$storage){return [pscustomobject]@{KeyExisted=$false;ValueExisted=$false;Before=$null;Dword=$false}}
+    try{
+        $previous=$storage.GetValue($storageAuditValue,$null)
+        $existed=$null -ne $previous
+        $dword=$existed -and $storage.GetValueKind($storageAuditValue) -eq [Microsoft.Win32.RegistryValueKind]::DWord
+        return [pscustomobject]@{KeyExisted=$true;ValueExisted=$existed;Before=$previous;Dword=$dword}
+    } finally {$storage.Dispose()}
+}
+function Test-ManagedUsbAuditEnabled {
+    $state=Read-WindowsUsbAudit
+    return ($state.Dword -and $state.Before -eq 1)
+}
+function Enable-ManagedUsbAudit {
+    # Applying removable-media policy can recreate the storage security settings.
+    for($attempt=0;$attempt -lt 3;$attempt++){
+        if(!(Test-Path -LiteralPath $storageAuditKey)){[void](New-Item -Path $storageAuditKey -Force)}
+        [void](New-ItemProperty -LiteralPath $storageAuditKey -Name $storageAuditValue -Value 1 -PropertyType DWord -Force)
+        Start-Sleep -Milliseconds 350
+        if(Test-ManagedUsbAuditEnabled){return}
+    }
+    throw 'Windows не подтвердила настройку аудита сменных носителей HotPlugSecureOpen.'
+}
+function Restore-ManagedWindowsAudit([string]$RegistryKey,[switch]$InstallFailed) {
+    $saved=(Get-ItemProperty -LiteralPath $RegistryKey -ErrorAction SilentlyContinue).WindowsUsbAuditChange
+    # Capture ownership before restoring subcategories, which can change the storage value.
+    $restoreUsb=$saved -and ($InstallFailed -or (Test-ManagedUsbAuditEnabled))
+    try {Restore-ManagedAuditPolicy $RegistryKey} finally {
+        if($saved){
+            if($restoreUsb){
+                $change=$saved | ConvertFrom-Json
+                if($change.ValueExisted){
+                    if(!(Test-Path -LiteralPath $storageAuditKey)){[void](New-Item -Path $storageAuditKey -Force)}
+                    [void](New-ItemProperty -LiteralPath $storageAuditKey -Name $storageAuditValue -Value ([int]$change.Before) -PropertyType DWord -Force)
+                } else {
+                    $storage=Get-Item -LiteralPath $storageAuditKey -ErrorAction SilentlyContinue
+                    if($storage -and $storageAuditValue -in $storage.GetValueNames()){
+                        Remove-ItemProperty -LiteralPath $storageAuditKey -Name $storageAuditValue
+                    }
+                    if($storage -and !$change.KeyExisted -and $storage.ValueCount -eq 0 -and $storage.SubKeyCount -eq 0){
+                        Remove-Item -LiteralPath $storageAuditKey
+                    }
+                }
+            }
+            Remove-ItemProperty -LiteralPath $RegistryKey -Name WindowsUsbAuditChange
+        }
+    }
+}
+
 $mutex=[Threading.Mutex]::new($false,'Global\UsbAuditRustMaintenance')
 $hasLock=$false
 try {
@@ -193,7 +246,7 @@ try {
             $file=Join-Path $base $leaf
             if(Test-Path -LiteralPath $file){Remove-Item -LiteralPath $file}
         }
-        Restore-ManagedAuditPolicy $key
+        Restore-ManagedWindowsAudit $key
         if($config.InstallDir){Remove-ItemProperty -LiteralPath $key -Name InstallDir}
         if($config.ManagerSid){Remove-ItemProperty -LiteralPath $key -Name ManagerSid}
         return
@@ -225,6 +278,13 @@ try {
             if(!$resolved.PSIsContainer -or $resolved.FullName -notmatch '^[A-Za-z]:\\.+' -or $resolved.Attributes -band [IO.FileAttributes]::ReparsePoint){throw "Недопустимая локальная папка: $f"}
             @{path=$resolved.FullName}
         })
+    }
+    $usbAuditBaseline=$null
+    if($ConfigureWindowsAudit){
+        $usbAuditBaseline=Read-WindowsUsbAudit
+        if($usbAuditBaseline.ValueExisted -and !$usbAuditBaseline.Dword){
+            throw 'HotPlugSecureOpen имеет неожиданный тип. Проверьте параметры Windows или снимите галочку настройки аудита.'
+        }
     }
     # Записываем путь перед изменениями, чтобы мастер мог удалить частично установленную копию.
     [void](New-Item -Path $key -Force)
@@ -295,12 +355,16 @@ try {
             Set-Acl -LiteralPath $installedGuide -AclObject (Get-Acl -LiteralPath $exe)
         }
     }
-    if($ConfigureWindowsAudit){Enable-ManagedAuditPolicy $key}
     try {
+        if($ConfigureWindowsAudit){
+            Set-ItemProperty -LiteralPath $key -Name WindowsUsbAuditChange -Value (ConvertTo-Json -InputObject $usbAuditBaseline -Compress)
+            Enable-ManagedAuditPolicy $key
+            Enable-ManagedUsbAudit
+        }
         New-Service -Name $name -BinaryPathName $image -DisplayName 'USB-Audit (Rust)' -StartupType Automatic | Out-Null
         Start-Service $name
     } catch {
-        if($ConfigureWindowsAudit){Restore-ManagedAuditPolicy $key}
+        if($ConfigureWindowsAudit){Restore-ManagedWindowsAudit $key -InstallFailed}
         throw
     }
     Get-Service $name

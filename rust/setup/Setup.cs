@@ -177,7 +177,7 @@ class Setup {
         }
         string directory=RegisteredPath("DataDir");
         if(String.IsNullOrEmpty(directory))throw new InvalidOperationException("Служба USB-Audit не установлена.");
-        string report=File.ReadAllText(Path.Combine(directory,@"Reports\USB-Audit.html"));
+        string report=ReportFile.Read(Path.Combine(directory,@"Reports\USB-Audit.html"));
         var names=new SortedSet<string>(StringComparer.Ordinal);
         foreach(Match item in Regex.Matches(report,"class=\"log-source\" data-name=\"([^\"]+)\"")) {
             string source=Encoding.UTF8.GetString(Convert.FromBase64String(item.Groups[1].Value));

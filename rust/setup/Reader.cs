@@ -31,11 +31,11 @@ class Reader : Form {
     Reader(string path){
         report=path;Text="USB-Audit — журнал USB";Font=new Font("Segoe UI",10);ClientSize=new Size(590,165);StartPosition=FormStartPosition.CenterScreen;
         var bar=new FlowLayoutPanel{Dock=DockStyle.Bottom,Height=57,Padding=new Padding(12,4,0,0)};
-        bar.Controls.AddRange(new Control[]{Button("Открыть журнал",()=>Open(report)),Button("Сохранить копию…",()=>Save(File.ReadAllText(report))),Button("Архивы…",Archives)});
+        bar.Controls.AddRange(new Control[]{Button("Открыть журнал",()=>Open(report)),Button("Сохранить копию…",()=>Save(ReportFile.Read(report))),Button("Архивы…",Archives)});
         Controls.Add(status);Controls.Add(bar);Activated+=(s,e)=>status.Text=File.Exists(report)?"Журнал USB"+Environment.NewLine+"Обновлён "+File.GetLastWriteTime(report).ToString("g"):"Ожидание первого отчёта службы USB-Audit.";
     }
     void Archives(){
-        string html=File.ReadAllText(report);
+        string html=ReportFile.Read(report);
         using(var f=new Form{Text="Архивы журнала USB",Font=Font,ClientSize=new Size(610,320),StartPosition=FormStartPosition.CenterParent}){
             var list=new ListBox{Dock=DockStyle.Fill};list.Items.AddRange(blocks.Matches(html).Cast<Match>().Select(SourceName).Where(n=>n.StartsWith("Archive/",StringComparison.Ordinal)).OrderByDescending(n=>n).ToArray());
             var tools=new FlowLayoutPanel{Dock=DockStyle.Bottom,Height=48};
