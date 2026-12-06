@@ -3,7 +3,7 @@
 [CmdletBinding()]
 param([ValidateSet('Install','Detect','Remove','RemoveLegacy','Archive','DeleteArchive','Export','ReportActive','ReportArchive','Import')][string]$Action='Install',
       [string]$Binary,[string]$InstallDir,[switch]$DesktopShortcut,[switch]$ConfigureWindowsAudit,
-      [string]$ReportReader,[string]$ManagerAccount,[string[]]$DestinationFolder,[string]$Path,[string]$ArchiveName,[switch]$ReportUsbSetupStatus)
+      [string]$ReportReader,[string]$ManagerAccount,[string[]]$DestinationFolder,[string]$Path,[string]$ArchiveName,[switch]$ReportUsbSetupStatus,[switch]$ManageFromReader)
 $ErrorActionPreference='Stop'
 $name='UsbAuditRust'
 $pf=[Environment]::GetFolderPath('ProgramFiles')
@@ -366,7 +366,10 @@ try {
     $service=Get-CimInstance Win32_Service -Filter "Name='UsbAuditRust'"
     $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
     if($Action -eq 'DeleteArchive' -and !$config.ManagerSid){throw 'Для удаления архива требуется установленная версия с назначенным администратором.'}
-    if($Action -in 'Remove','DeleteArchive' -and $config.ManagerSid -and $config.ManagerSid -ne $identity.User.Value) {
+    if($ManageFromReader -and ($Action -notin 'Archive','DeleteArchive' -or !$config.ManagerSid)){
+        throw 'Для управления архивами требуется установленная версия с назначенным администратором.'
+    }
+    if(($ManageFromReader -or $Action -in 'Remove','DeleteArchive') -and $config.ManagerSid -and $config.ManagerSid -ne $identity.User.Value) {
         throw 'Действие доступно только администратору, выбранному при установке.'
     }
     if ($Action -in 'Archive','DeleteArchive','Export','ReportActive','ReportArchive','Import') {
@@ -384,7 +387,16 @@ try {
         if ($Action -in 'ReportArchive','DeleteArchive' -and !$ArchiveName) {throw 'Требуется параметр -ArchiveName.'}
         $restart=$service.State -eq 'Running'
         if ($restart) {Stop-Service $name}
-        try { & $exe @argsList; if($LASTEXITCODE){throw "USB-Audit: $LASTEXITCODE"} }
+        try {
+            & $exe @argsList
+            if($LASTEXITCODE){throw "USB-Audit: $LASTEXITCODE"}
+            if($ManageFromReader){
+                try {
+                    & $exe report $data (Join-Path $data 'Reports\USB-Audit.html')
+                    if($LASTEXITCODE){throw "USB-Audit: $LASTEXITCODE"}
+                } catch {Write-Warning 'Архив обработан. Отчёт обновится после запуска службы.'}
+            }
+        }
         finally {if ($restart) {Start-Service $name}}
         return
     }
@@ -404,7 +416,7 @@ try {
                 if($shortcut.TargetPath -eq (Join-Path $base 'USB-Audit-Reader.exe')){Remove-Item -LiteralPath $shortcutPath}
             }
         }
-        foreach($leaf in 'usb-audit.exe','USB-Audit-Reader.exe','Guide.txt','USB-Audit-Guide.html'){
+        foreach($leaf in 'usb-audit.exe','USB-Audit-Reader.exe','USB-Audit-Archive.ps1','Guide.txt','USB-Audit-Guide.html'){
             $file=Join-Path $base $leaf
             if(Test-Path -LiteralPath $file){Remove-Item -LiteralPath $file}
         }
@@ -501,6 +513,7 @@ try {
     if(Test-Path -LiteralPath $viewer){
         $target=Join-Path $base 'USB-Audit-Reader.exe'
         Copy-Item -LiteralPath $viewer -Destination $target
+        Copy-Item -LiteralPath $PSCommandPath -Destination (Join-Path $base 'USB-Audit-Archive.ps1')
         Set-Acl -LiteralPath $target -AclObject (Get-Acl -LiteralPath $exe)
         foreach($file in 'Inventory.ps1','KernelFileTrace.cs','KernelTransferMatcher.cs','TraceObserver.cs'){
         Assert-ProtectedPath (Join-Path (Join-Path $data 'Runtime') $file)
