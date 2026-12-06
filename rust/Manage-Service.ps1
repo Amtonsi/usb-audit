@@ -3,7 +3,7 @@
 [CmdletBinding()]
 param([ValidateSet('Install','Remove','Archive','DeleteArchive','Export','ReportActive','ReportArchive','Import')][string]$Action='Install',
       [string]$Binary,[string]$InstallDir,[switch]$DesktopShortcut,[switch]$ConfigureWindowsAudit,
-      [string]$ReportReader,[string]$ManagerAccount,[string[]]$DestinationFolder,[string]$Path,[string]$ArchiveName)
+      [string]$ReportReader,[string]$ManagerAccount,[string[]]$DestinationFolder,[string]$Path,[string]$ArchiveName,[switch]$ReportUsbSetupStatus)
 $ErrorActionPreference='Stop'
 $name='UsbAuditRust'
 $pf=[Environment]::GetFolderPath('ProgramFiles')
@@ -101,27 +101,33 @@ function Restore-ManagedAuditPolicy([string]$RegistryKey) {
     Remove-ItemProperty -LiteralPath $RegistryKey -Name WindowsAuditChanges
 }
 function Enable-ManagedAuditPolicy([string]$RegistryKey) {
-    $changes=@(foreach($id in $auditCategories.Keys){
+    $saved=(Get-ItemProperty -LiteralPath $RegistryKey -ErrorAction SilentlyContinue).WindowsAuditChanges
+    $managed=@(if($saved){$saved | ConvertFrom-Json})
+    foreach($id in $auditCategories.Keys){
         $before=Get-WindowsAuditSetting $id
         $applied=$before -bor $auditCategories[$id]
-        if($before -ne $applied){[pscustomobject]@{Id=$id;Before=$before;Applied=$applied}}
-    })
-    if(!$changes.Count){return}
-    $managed=@()
-    try {
-        foreach($entry in $changes){
-            $current=Get-WindowsAuditSetting $entry.Id
-            if($current -eq $entry.Applied){continue}
-            if($current -ne $entry.Before){throw "Политика аудита {$($entry.Id)} изменилась во время установки."}
-            # Record each change just before applying it so uninstall can recover from interruption.
-            $managed+= $entry
+        if($before -eq $applied){continue}
+        $entry=$managed | Where-Object Id -eq $id | Select-Object -First 1
+        if($entry){
+            if([int]$entry.Before -ne $before -or [int]$entry.Applied -ne $applied){
+                throw "Политика аудита {$id} изменилась во время установки."
+            }
+        } else {
+            # Keep the original setting across the second verification pass.
+            $managed+= [pscustomobject]@{Id=$id;Before=$before;Applied=$applied}
             Set-ItemProperty -LiteralPath $RegistryKey -Name WindowsAuditChanges -Value (ConvertTo-Json -InputObject $managed -Compress)
-            Set-WindowsAuditSetting $entry.Id $entry.Applied
         }
-    } catch {
-        Restore-ManagedAuditPolicy $RegistryKey
-        throw
+        Set-WindowsAuditSetting $id $applied
     }
+}
+
+function Test-RequiredAuditPolicy {
+    foreach($id in $auditCategories.Keys){
+        if(((Get-WindowsAuditSetting $id) -band $auditCategories[$id]) -ne $auditCategories[$id]){
+            return $false
+        }
+    }
+    return $true
 }
 
 # Some Windows 10 builds need this storage setting before they emit removable-media audit events.
@@ -144,6 +150,7 @@ function Test-ManagedUsbAuditEnabled {
 function Enable-ManagedUsbAudit {
     # Applying removable-media policy can recreate the storage security settings.
     for($attempt=0;$attempt -lt 3;$attempt++){
+        if(Test-ManagedUsbAuditEnabled){return}
         if(!(Test-Path -LiteralPath $storageAuditKey)){[void](New-Item -Path $storageAuditKey -Force)}
         [void](New-ItemProperty -LiteralPath $storageAuditKey -Name $storageAuditValue -Value 1 -PropertyType DWord -Force)
         Start-Sleep -Milliseconds 350
@@ -175,6 +182,80 @@ function Restore-ManagedWindowsAudit([string]$RegistryKey,[switch]$InstallFailed
             Remove-ItemProperty -LiteralPath $RegistryKey -Name WindowsUsbAuditChange
         }
     }
+}
+
+# Wait for an updated report so the old HTML does not appear to be the repaired one.
+function Test-UpdatedUsbReport([string]$ReportPath, [datetime]$PreviousWriteTime) {
+    if([IO.File]::GetLastWriteTimeUtc($ReportPath) -le $PreviousWriteTime){return $false}
+    try {
+        $sharing=[IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete
+        $file=[IO.File]::Open($ReportPath,[IO.FileMode]::Open,[IO.FileAccess]::Read,$sharing)
+        try {
+            $reader=[IO.StreamReader]::new($file,[Text.Encoding]::UTF8)
+            try {
+                $buffer=[char[]]::new(1024)
+                $length=$reader.ReadBlock($buffer,0,$buffer.Length)
+                return ([string]::new($buffer,0,$length)).Contains('<meta name="usb-audit-viewer" content="es2019">')
+            } finally {$reader.Dispose()}
+        } finally {$file.Dispose()}
+    } catch [IO.IOException] {
+        return $false
+    }
+}
+
+# Read-only OS probes distinguish missing USB passthrough from missing audit policy.
+function Get-UsbSetupStatus([bool]$ConfigureAudit, [bool]$HotPlugChanged) {
+    $messages=[Collections.Generic.List[string]]::new()
+    try {
+        $storageNamespace='root/Microsoft/Windows/Storage'
+        $usb=@(Get-CimInstance -Namespace $storageNamespace -ClassName MSFT_Disk -Filter 'BusType = 7' -Property Number,IsOffline,PartitionStyle -OperationTimeoutSec 5)
+        if(!$usb.Count){
+            $computer=Get-CimInstance Win32_ComputerSystem -Property Manufacturer -OperationTimeoutSec 5
+            $pnp=@(Get-CimInstance Win32_PnPEntity -Filter "Present = TRUE AND PNPDeviceID LIKE 'USBSTOR%'" -Property ConfigManagerErrorCode -OperationTimeoutSec 5)
+            if($pnp.Count){
+                $messages.Add('Windows обнаружила USB-накопитель, но не предоставила диск. Проверьте состояние устройства и действующие ограничения в гостевой или локальной Windows.')
+            } else {
+                $messages.Add('Windows пока не видит USB-накопитель.')
+                if($computer.Manufacturer -like '*VMware*'){
+                    $messages.Add('Передайте флешку гостевой Windows через VM → Removable Devices → Connect (Disconnect from Host).')
+                } else {
+                    $messages.Add('Подключите тестовый накопитель и откройте журнал.')
+                }
+            }
+        } else {
+            $online=@($usb | Where-Object {!$_.IsOffline -and $_.PartitionStyle -ne 0} | ForEach-Object Number)
+            $mounts=@()
+            if($online.Count){
+                $mounts=@(Get-CimInstance -Namespace $storageNamespace -ClassName MSFT_Partition -Property DiskNumber,AccessPaths -OperationTimeoutSec 5 |
+                    Where-Object {$_.DiskNumber -in $online -and $_.AccessPaths.Count -gt 0})
+            }
+            if(!$mounts.Count){
+                $messages.Add('Windows видит USB-диск, но не предоставила смонтированный раздел. Проверьте состояние диска и тома в «Управлении дисками».')
+            } else {
+                $messages.Add("Windows видит USB-накопители: $($usb.Count). Доступные для наблюдения разделы: $($mounts.Count).")
+            }
+        }
+    } catch {
+        $messages.Add('Windows не предоставила сведения о USB-дисках и томах. Проверьте устройство в «Диспетчере устройств».')
+    }
+    try {
+        $audit=(Get-WindowsAuditSetting '0cce9245-69ae-11d9-bed3-505054503030') -band 1
+        $needsHotPlug=[Environment]::OSVersion.Version.Build -lt 22000
+        if(!$audit -or ($needsHotPlug -and !(Test-ManagedUsbAuditEnabled))){
+            if($ConfigureAudit){
+                $messages.Add('Windows не подтвердила настройку аудита USB. Проверьте действующую политику Windows.')
+            } else {
+                $messages.Add('Для регистрации файловых операций включите аудит сменных носителей. Мастер сохранил системную политику, поскольку настройка аудита была отключена.')
+            }
+        } elseif($usb.Count -and $HotPlugChanged -and $needsHotPlug) {
+            $messages.Add('Аудит настроен. Переподключите уже смонтированный СНИ и проверьте, появилась ли операция с тестовым файлом. Если настройка ещё не вступила в силу, перезагрузите Windows.')
+        } else {
+            $messages.Add('Параметры аудита USB проверены. Запись файловой операции можно подтвердить контрольным действием с тестовым файлом после подключения.')
+        }
+    } catch {
+        $messages.Add('Windows не предоставила сведения о параметрах аудита USB.')
+    }
+    $messages -join [Environment]::NewLine
 }
 
 $mutex=[Threading.Mutex]::new($false,'Global\UsbAuditRustMaintenance')
@@ -360,12 +441,39 @@ try {
             Set-ItemProperty -LiteralPath $key -Name WindowsUsbAuditChange -Value (ConvertTo-Json -InputObject $usbAuditBaseline -Compress)
             Enable-ManagedAuditPolicy $key
             Enable-ManagedUsbAudit
+            # Applying either setting may briefly change the other. Check the final state.
+            if(!(Test-RequiredAuditPolicy) -or !(Test-ManagedUsbAuditEnabled)){
+                Enable-ManagedAuditPolicy $key
+                Enable-ManagedUsbAudit
+            }
+            if(!(Test-RequiredAuditPolicy) -or !(Test-ManagedUsbAuditEnabled)){
+                throw 'Windows не подтвердила параметры аудита USB. Проверьте действующую политику АРМ.'
+            }
         }
+        $reportPath=Join-Path $data 'Reports\USB-Audit.html'
+        $previousReportWrite=[IO.File]::GetLastWriteTimeUtc($reportPath)
         New-Service -Name $name -BinaryPathName $image -DisplayName 'USB-Audit (Rust)' -StartupType Automatic | Out-Null
         Start-Service $name
     } catch {
         if($ConfigureWindowsAudit){Restore-ManagedWindowsAudit $key -InstallFailed}
         throw
+    }
+    $hotPlugChanged=$ConfigureWindowsAudit -and (!$usbAuditBaseline.Dword -or $usbAuditBaseline.Before -ne 1)
+    $usbStatus=Get-UsbSetupStatus ([bool]$ConfigureWindowsAudit) $hotPlugChanged
+    $reportWait=[Diagnostics.Stopwatch]::StartNew()
+    while(!(Test-UpdatedUsbReport $reportPath $previousReportWrite) -and $reportWait.Elapsed.TotalSeconds -lt 20){
+        Start-Sleep -Milliseconds 400
+    }
+    $reportStatus=if(Test-UpdatedUsbReport $reportPath $previousReportWrite){
+        'Создан новый HTML-отчёт со сценарием, совместимым с ранними версиями Chromium Edge.'
+    } else {
+        'Служба запущена. Новый HTML ещё не готов. Проверьте время обновления перед открытием отчёта.'
+    }
+    $usbStatus=$reportStatus+[Environment]::NewLine+[Environment]::NewLine+$usbStatus
+    if($ReportUsbSetupStatus){
+        'USB-AUDIT-SETUP-STATUS:'+ [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($usbStatus))
+    } else {
+        Write-Information $usbStatus -InformationAction Continue
     }
     Get-Service $name
 } finally {

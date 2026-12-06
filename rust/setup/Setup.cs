@@ -123,7 +123,7 @@ class Setup {
 
     // Elevated maintenance leaves the interactive user's Desktop shortcut in their own profile.
     static System.Threading.Tasks.Task<bool> RunElevated(bool deleting,string path,string account,string manager,bool windowsAudit) {
-        return RunElevatedCommand(deleting ? "--remove-service" : "--install-service "+Quote(path)+" "+Quote(account)+" "+Quote(manager)+(windowsAudit?" audit-on":" audit-off"));
+        return RunElevatedCommand(deleting ? "--remove-service" : "--install-service "+Quote(path)+" "+Quote(account)+" "+Quote(manager)+(windowsAudit?" audit-on":" audit-off")+" --show-usb-status");
     }
 
     static async System.Threading.Tasks.Task<bool> RunElevatedCommand(string arguments) {
@@ -134,7 +134,7 @@ class Setup {
         }
     }
 
-    static void ManageService(bool deleting,string path,string account,string manager,string archive=null,bool windowsAudit=false) {
+    static void ManageService(bool deleting,string path,string account,string manager,string archive=null,bool windowsAudit=false,bool showUsbStatus=false) {
         if (!new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))
             throw new InvalidOperationException("Для управления службой требуются права администратора.");
         string dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"UsbAudit-Setup-"+Guid.NewGuid().ToString("N"));
@@ -153,15 +153,29 @@ class Setup {
                 command+=" -ManagerAccount "+Quote(manager);
                 if(account.Length>0) command+=" -ReportReader "+Quote(account);
                 if(windowsAudit)command+=" -ConfigureWindowsAudit";
+                if(showUsbStatus)command+=" -ReportUsbSetupStatus";
             }
             var info=new ProcessStartInfo(ps,command){
-                UseShellExecute=false,CreateNoWindow=true,RedirectStandardError=true,
+                UseShellExecute=false,CreateNoWindow=true,RedirectStandardError=true,RedirectStandardOutput=true,
                 StandardErrorEncoding=System.Text.Encoding.GetEncoding(System.Globalization.CultureInfo.CurrentCulture.TextInfo.OEMCodePage)
             };
             using(var child=Process.Start(info)){
+                var stdout=child.StandardOutput.ReadToEndAsync();
                 string error=child.StandardError.ReadToEnd();
                 child.WaitForExit();
+                string output=stdout.GetAwaiter().GetResult();
                 if(child.ExitCode!=0) throw new InvalidOperationException(error);
+                if(showUsbStatus) {
+                    const string prefix="USB-AUDIT-SETUP-STATUS:";
+                    using(var lines=new StringReader(output)) {
+                        for(string line=lines.ReadLine();line!=null;line=lines.ReadLine()){
+                            if(!line.StartsWith(prefix,StringComparison.Ordinal))continue;
+                            string status=Encoding.UTF8.GetString(Convert.FromBase64String(line.Substring(prefix.Length)));
+                            MessageBox.Show(status,"USB-Audit — проверка USB",MessageBoxButtons.OK,MessageBoxIcon.Information);
+                            break;
+                        }
+                    }
+                }
             }
         } finally {
             foreach(var name in resources) File.Delete(Path.Combine(dir,name));
@@ -216,8 +230,9 @@ class Setup {
             try {
                 if(args.Length==1 && args[0]=="--remove-service") ManageService(true,"","","");
                 else if(args.Length==1 && args[0]=="--manage-archives") {Application.EnableVisualStyles();ManageArchives();}
-                else if(args.Length==5 && args[0]=="--install-service" && (args[4]=="audit-on" || args[4]=="audit-off"))
-                    ManageService(false,args[1],args[2],args[3],windowsAudit:args[4]=="audit-on");
+                else if((args.Length==5 || (args.Length==6 && args[5]=="--show-usb-status")) &&
+                    args[0]=="--install-service" && (args[4]=="audit-on" || args[4]=="audit-off"))
+                    ManageService(false,args[1],args[2],args[3],windowsAudit:args[4]=="audit-on",showUsbStatus:args.Length==6);
                 else throw new ArgumentException("Неизвестная команда установщика.");
                 return 0;
             } catch(Exception error) {

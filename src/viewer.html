@@ -2,6 +2,7 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
+<meta name="usb-audit-viewer" content="es2019">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>Журнал USB</title>
@@ -44,6 +45,9 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const str = value => value == null ? '' : String(value);
+const valueOr = (value,fallback) => value == null ? fallback : value;
+const timeOr = (event,fallback) => event ? valueOr(event.time,fallback) : fallback;
+const last = items => items[items.length-1];
 const norm = value => str(value).toLocaleLowerCase('ru-RU');
 const nf = new Intl.NumberFormat('ru-RU');
 const dt = new Intl.DateTimeFormat('ru-RU',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false});
@@ -60,7 +64,7 @@ const notices = (meta.problems || []).map(message=>({time:NaN,message}));
 const sessions = new Map(), seen = new Set(), seenFile = new Set(), archiveEvents=[];
 let totalFiles = 0, totalChanges = 0;
 function getSession(id){
-    if(!sessions.has(id)) sessions.set(id,{key:id,start:null,end:null,unknown:false,items:[],transfers:[],commands:[],model:'',deviceId:'',serial:'',volumes:[],roots:new Set(),volumeTime:-Infinity});
+    if(!sessions.has(id)) sessions.set(id,{key:id,start:null,end:null,unknown:false,items:[],transfers:[],commands:[],denials:[],model:'',deviceId:'',serial:'',volumes:[],roots:new Set(),volumeTime:-Infinity});
     return sessions.get(id);
 }
 // Имена томов Windows встречаются с буквами дисков, GUID, в формате NT и в виде папок монтирования.
@@ -126,7 +130,9 @@ function groupChanges(s){
     function linkCopies(group,e){
         for(const k of [e.uid,e.eventKey]){
             for(const t of copies.get(k)||[]){
-                if(dayEnd(t.time)===group.dayEnd)(group.toUsb??=new Set()).add(t);
+                if(dayEnd(t.time)!==group.dayEnd)continue;
+                if(!group.toUsb)group.toUsb=new Set();
+                group.toUsb.add(t);
             }
         }
     }
@@ -186,8 +192,12 @@ function groupChanges(s){
             match=n;
         }
         if(!match)return true;
-        (match.accesses??=[]).push(g);match.count+=g.count;
-        for(const t of g.toUsb||[])(match.toUsb??=new Set()).add(t);
+        if(!match.accesses)match.accesses=[];
+        match.accesses.push(g);match.count+=g.count;
+        if(g.toUsb){
+            if(!match.toUsb)match.toUsb=new Set();
+            for(const t of g.toUsb)match.toUsb.add(t);
+        }
         return false;
     });
     const shown=new Set(), writesByPath=new Map();
@@ -269,13 +279,14 @@ function addRecord(record){
     for(const k of ['deviceId','serial','model','vid','pid']) if(record[k]) s[k]=str(record[k]);
     if(Array.isArray(record.volumes)){
         for(const volume of record.volumes){
-            if(volume?.letter)s.roots.add(pathKey(volume.letter));
-            if(Array.isArray(volume?.paths))for(const path of volume.paths)s.roots.add(pathKey(path));
+            if(!volume)continue;
+            if(volume.letter)s.roots.add(pathKey(volume.letter));
+            if(Array.isArray(volume.paths))for(const path of volume.paths)s.roots.add(pathKey(path));
         }
         if(ms>=s.volumeTime){s.volumes=record.volumes;s.volumeTime=ms}
     }
     if(type==='deviceDenied'){
-        (s.denials ??= []).push({time:ms,basis:[record.basis,record.serialSource].filter(Boolean).join(' · ')});
+        s.denials.push({time:ms,basis:[record.basis,record.serialSource].filter(Boolean).join(' · ')});
         if(record.standalone){
             s.denialOnly=true;
             const arrival=Date.parse(record.arrival);
@@ -375,7 +386,7 @@ function applyRemovalEvidence(evidence){
     }
     for(const s of sessions.values()){
         const group=intervals.get(norm(s.deviceId));
-        if(group){group.starts.push(s.start??-Infinity);group.ends.push(s.end??Infinity)}
+        if(group){group.starts.push(valueOr(s.start,-Infinity));group.ends.push(valueOr(s.end,Infinity))}
     }
     function countThrough(sorted,time){
         let lo=0,hi=sorted.length;
@@ -394,7 +405,7 @@ function applyRemovalEvidence(evidence){
 applyRemovalEvidence(meta.removalEvidence);
 const allDevices = new Map();
 function state(s){
-    const lastDenial=s.denials?.[s.denials.length-1];
+    const lastDenial=last(s.denials);
     if(lastDenial && (s.denialOnly || (s.end===null && lastDenial.time>=s.lastFileAccess)))return 'denied';
     if(s.end!==null)return s.unknown?'unknown':'closed';
     return s.start===null || s.nextStart!=null || meta.scope==='archive'?'unknown':'opened';
@@ -403,12 +414,13 @@ const stateNames={denied:'Доступ к СНИ запрещён',opened:'От�
 for(const s of sessions.values()){
     s.items.sort((a,b)=>b.time-a.time);
     // Уведомление об изменении не подтверждает, что доступ к носителю разрешён.
-    s.lastFileAccess=s.items.find(item=>!item.volumeChange)?.time ?? -Infinity;
+    s.lastFileAccess=timeOr(s.items.find(item=>!item.volumeChange),-Infinity);
     s.transfers.sort((a,b)=>b.time-a.time);
     s.commands.sort((a,b)=>b.time-a.time);
-    if(s.denials?.length)s.denials.sort((a,b)=>a.time-b.time);
+    if(s.denials.length)s.denials.sort((a,b)=>a.time-b.time);
     s.changes=groupChanges(s);totalChanges+=s.changes.length;
-    s.recent=s.start ?? s.end ?? Math.max(s.items[0]?.time ?? 0,s.transfers[0]?.time ?? 0,s.commands[0]?.time ?? 0,s.denials?.[s.denials.length-1]?.time ?? 0);
+    s.recent=s.start!=null ? s.start : s.end!=null ? s.end :
+        Math.max(timeOr(s.items[0],0),timeOr(s.transfers[0],0),timeOr(s.commands[0],0),timeOr(last(s.denials),0));
     const deviceKey = s.deviceId ? JSON.stringify([norm(s.deviceId),norm(s.serial)]) : 'session:'+s.key;
     if(!allDevices.has(deviceKey))allDevices.set(deviceKey,{key:deviceKey,model:s.model,deviceId:s.deviceId,serial:s.serial,vid:s.vid,pid:s.pid,sessions:[]});
     allDevices.get(deviceKey).sessions.push(s);
@@ -444,7 +456,7 @@ function createRow(body,chosen,title,click){
     tr.addEventListener('click',click);cell(tr,pick);body.append(tr);return tr;
 }
 function buttons(target,group,total,refresh){
-    const box=$(target);box.replaceChildren();
+    const box=$(target);box.textContent='';
     const max=Math.ceil(total/pageSize[group]); if(max<2)return;
     const nav=el('div',null,'pages');
     for(const [label,offset] of [['Назад',-1],['Далее',1]]){
@@ -461,7 +473,7 @@ function paged(arr,g){
 }
 function drawNotices(){
     $('alarm').hidden=notices.length===0;$('notice-count').textContent=nf.format(notices.length);
-    const list=$('notice-list');list.replaceChildren();
+    const list=$('notice-list');list.textContent='';
     for(const n of paged(notices,'notice'))list.append(el('li',(Number.isFinite(n.time)?formatTime(n.time)+' · ':'')+n.message));
     buttons('notice-pages','notice',notices.length,drawNotices);
 }
@@ -471,7 +483,7 @@ function fileMatches(e){return [e.account,e.path,e.oldPath,e.action,e.process,e.
 function drawArchiveAudit(){
     const matches=archiveEvents.filter(e=>e.time>=lower && e.time<=upper && (!key ||
         [e.archive,e.path,e.account,e.actorSid,e.action,e.result,e.source,e.process,e.requestId,e.recordId,e.eventId].some(v=>norm(v).includes(key))));
-    const body=$('archives').tBodies[0];body.replaceChildren();
+    const body=$('archives').tBodies[0];body.textContent='';
     for(const e of paged(matches,'archive')){
         const tr=el('tr');cell(tr,formatTime(e.time),'time');
         const who=cell(tr,e.account || e.actorSid || '—');
@@ -508,10 +520,12 @@ function filterReport(keepSelection=false){
     for(const d of allDevices.values()){
         const deviceMatch=!key || [d.deviceId,d.serial,d.model].some(v=>norm(v).includes(key));
         const hits=d.sessions.filter(s=>{
-            const start=s.start ?? Math.min(s.end ?? Infinity,s.items[s.items.length-1]?.time ?? Infinity,s.transfers[s.transfers.length-1]?.time ?? Infinity,s.commands[s.commands.length-1]?.time ?? Infinity,s.denials?.[0]?.time ?? Infinity);
-            const end=s.denialOnly?s.denialTime:s.end ?? (s.nextStart!=null?s.nextStart-1:Number.isFinite(reportTime)?reportTime:Infinity);
+            const start=s.start!=null ? s.start : Math.min(valueOr(s.end,Infinity),timeOr(last(s.items),Infinity),
+                timeOr(last(s.transfers),Infinity),timeOr(last(s.commands),Infinity),timeOr(s.denials[0],Infinity));
+            const end=s.denialOnly ? s.denialTime : valueOr(s.end,
+                s.nextStart!=null ? s.nextStart-1 : Number.isFinite(reportTime) ? reportTime : Infinity);
             const matches=e=>e.time>=lower && e.time<=upper && fileMatches(e);
-            return lower<=upper && start<=upper && end>=lower && (deviceMatch || s.denials?.some(e=>e.time>=lower && e.time<=upper && norm(stateNames.denied+' '+e.basis).includes(key)) || fileRows(s).some(matches) || s.transfers.some(matches) || s.commands.some(matches));
+            return lower<=upper && start<=upper && end>=lower && (deviceMatch || s.denials.some(e=>e.time>=lower && e.time<=upper && norm(stateNames.denied+' '+e.basis).includes(key)) || fileRows(s).some(matches) || s.transfers.some(matches) || s.commands.some(matches));
         });
         if(hits.length)visible.push({device:d,hits,deviceMatch});
     }
@@ -521,12 +535,13 @@ function filterReport(keepSelection=false){
     const sessionIndex=keepSelection===true && v?v.hits.findIndex(s=>s.key===selectedSession):-1;
     page.device=Math.floor(Math.max(0,deviceIndex)/pageSize.device);
     page.session=Math.floor(Math.max(0,sessionIndex)/pageSize.session);
-    selectedDevice=v?.device.key || '';selectedSession=v?.hits[Math.max(0,sessionIndex)]?.key || '';
+    const hit=v && v.hits[Math.max(0,sessionIndex)];
+    selectedDevice=v ? v.device.key : '';selectedSession=hit ? hit.key : '';
     drawDevices();
 }
 function drawDevices(){
-    const body=$('devices').tBodies[0];body.replaceChildren();
-    const rows=paged(visible,'device');if(!rows.some(v=>v.device.key===selectedDevice)){selectedDevice=rows[0]?.device.key || '';selectedSession='';page.session=0;page.file=0;}
+    const body=$('devices').tBodies[0];body.textContent='';
+    const rows=paged(visible,'device');if(!rows.some(v=>v.device.key===selectedDevice)){selectedDevice=rows.length ? rows[0].device.key : '';selectedSession='';page.session=0;page.file=0;}
     for(const v of rows){
         const d=v.device;
         const tr=createRow(body,d.key===selectedDevice,d.model||'Модель не указана',()=>{pinnedDevice=true;pinnedSession=false;selectedDevice=d.key;selectedSession='';page.session=0;page.file=0;drawDevices()});
@@ -547,11 +562,11 @@ function drawSessions(){
     $('history').hidden=!v;$('operations').hidden=!v;$('outgoing').hidden=!v;if(!v)return;
     $('device-id').textContent=(v.device.deviceId||'Не зафиксирован')+[v.device.vid && 'VID '+v.device.vid,v.device.pid && 'PID '+v.device.pid].filter(Boolean).map(x=>' · '+x).join('');$('serial').textContent=v.device.serial||'Не предоставлен устройством';
     $('history-caption').textContent=v.device.model || '';
-    const body=$('sessions').tBodies[0];body.replaceChildren();
-    const rows=paged(v.hits,'session');if(!rows.some(s=>s.key===selectedSession)){selectedSession=rows[0]?.key || '';page.file=0}
+    const body=$('sessions').tBodies[0];body.textContent='';
+    const rows=paged(v.hits,'session');if(!rows.some(s=>s.key===selectedSession)){selectedSession=rows.length ? rows[0].key : '';page.file=0}
     for(const s of rows){
-        const tr=createRow(body,s.key===selectedSession,formatTime(s.start ?? s.denials?.[0]?.time),()=>{pinnedDevice=pinnedSession=true;selectedSession=s.key;page.file=0;drawSessions()});
-        if(s.start===null)tr.firstChild.append(el('div',s.denials?.length?'Время регистрации запрета':'В доступных журналах нет начала сеанса','small'));
+        const tr=createRow(body,s.key===selectedSession,formatTime(valueOr(s.start,timeOr(s.denials[0],NaN))),()=>{pinnedDevice=pinnedSession=true;selectedSession=s.key;page.file=0;drawSessions()});
+        if(s.start===null)tr.firstChild.append(el('div',s.denials.length?'Время регистрации запрета':'В доступных журналах нет начала сеанса','small'));
         else if(s.denialOnly)tr.firstChild.append(el('div',s.pnpArrival?'Подключение по данным PnP':'Время регистрации запрета','small'));
         else if(s.observed)tr.firstChild.append(el('div','Уже обнаружен при сверке','small'));
         const endCell=cell(tr,s.unknown || s.nextStart!=null?'Не зафиксировано':s.end===null?'—':formatTime(s.end),'time');
@@ -561,7 +576,7 @@ function drawSessions(){
                 endCell.append(el('div','Последнее присутствие: '+formatTime(s.lastSeen),'small'));
         }else if(s.endSource==='kernelPnp')endCell.append(el('div','Событие Windows 1010','small'));
         const st=cell(tr,badge(state(s)));
-        if(s.denials?.length){
+        if(s.denials.length){
             const details=el('details'), title=state(s)==='denied'?'Основание':stateNames.denied;
             details.append(el('summary',title+' ('+nf.format(s.denials.length)+')'));
             for(const e of s.denials)details.append(el('div',formatTime(e.time)+' · '+e.basis,'small'));
@@ -602,7 +617,8 @@ function showTransferEmpty(s,v){
     link.addEventListener('click',()=>{
         pinnedDevice=pinnedSession=true;selectedSession=previous.key;page.session=Math.floor(idx/pageSize.session);
         page.file=0;drawSessions();
-        $('sessions').querySelector('button[aria-pressed="true"]')?.focus();
+        const active=$('sessions').querySelector('button[aria-pressed="true"]');
+        if(active)active.focus();
     });
     empty.append(' ',link);
 }
@@ -611,7 +627,7 @@ function drawTransfers(){
     if(transferSession!==s.key){page.transfer=0;page.command=0;transferSession=s.key}
     const v=visible.find(x=>x.device.key===selectedDevice);
     const hits=s.transfers.filter(e=>visibleEvent(e,v));
-    const body=$('transfers').tBodies[0];body.replaceChildren();
+    const body=$('transfers').tBodies[0];body.textContent='';
     for(const e of paged(hits,'transfer')){
         const toUsb=e.direction==='toUsb';
         const tr=el('tr'),when=cell(tr,formatTime(e.time),'time');
@@ -653,7 +669,7 @@ function drawTransfers(){
 }
 function drawShellCommands(s,v){
     const hits=s.commands.filter(e=>visibleEvent(e,v)),body=$('shell-commands').tBodies[0];
-    body.replaceChildren();$('command-results').hidden=!hits.length;
+    body.textContent='';$('command-results').hidden=!hits.length;
     for(const e of paged(hits,'command')){
         const tr=el('tr'),when=cell(tr,formatTime(e.time),'time');
         when.append(el('div',e.direction==='toUsb'?'Компьютер → USB':'USB → компьютер','small'));
@@ -671,7 +687,7 @@ function drawFiles(){
     const v=visible.find(x=>x.device.key===selectedDevice);
     const entries=fileRows(s);
     const hits=entries.filter(e=>visibleEvent(e,v));
-    const body=$('files').tBodies[0];body.replaceChildren();
+    const body=$('files').tBodies[0];body.textContent='';
     for(const e of paged(hits,'file')){
         const tr=el('tr');cell(tr,formatTime(e.time),'time');cell(tr,e.account||'—');
         const action=cell(tr,e.toUsb?'':e.action||'—');
@@ -731,7 +747,7 @@ $('export').onclick=()=>{
     copy.querySelector('#live-state').textContent='Откройте сохранённый HTML-файл в браузере с включённым JavaScript.';
     copy.querySelector('#export-state').textContent='';
     copy.querySelector('#export').disabled=true;
-    for(const sel of ['table tbody','#notice-list','#device-pages','#session-pages','#file-pages','#notice-pages','#archive-pages','#transfer-pages','#command-pages'])copy.querySelectorAll(sel).forEach(node=>node.replaceChildren());
+    for(const sel of ['table tbody','#notice-list','#device-pages','#session-pages','#file-pages','#notice-pages','#archive-pages','#transfer-pages','#command-pages'])copy.querySelectorAll(sel).forEach(node=>{node.textContent=''});
     const url=URL.createObjectURL(new Blob(['<!doctype html>\n',copy.outerHTML],{type:'text/html;charset=utf-8'}));
     const a=el('a');a.href=url;a.download='Журнал USB.html';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
     status.textContent='Копия передана браузеру. Если загрузка не появилась, используйте «Сохранить копию…» в окне USB-Audit.';
@@ -742,7 +758,7 @@ $('export').onclick=()=>{
 // Браузер проверяет в своей папке только CSS-метку с номером версии и временем.
 // Экспорт и копия в другой папке сохраняют снимок и не обращаются к исходному компьютеру.
 const live=typeof meta.liveUri==='string' && norm(meta.liveUri)===norm(location.href.split(/[?#]/)[0]) && location.protocol==='file:';
-const saved=live && history.state?.usbAuditView;
+const saved=live && history.state && history.state.usbAuditView;
 if(saved){
     for(const k of ['search','from','to','file-mode'])$(k).value=saved.filters[k];
     selectedDevice=saved.device;selectedSession=saved.session;pinnedDevice=!!saved.device;pinnedSession=!!saved.session;

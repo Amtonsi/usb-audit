@@ -192,7 +192,9 @@ def render(browser, folder, events, scope):
     if scope == "history":
         template = template.replace("<title>Журнал USB</title>", "<title>История</title>")
     file = folder / (scope + ".html")
-    file.write_text(template.replace("<!-- USB-AUDIT-DATA -->", blocks)
+    # Edge 80-85 starts this script but has no Element.replaceChildren API.
+    legacy_dom = "<script>Element.prototype.replaceChildren=undefined;</script>"
+    file.write_text(template.replace("<!-- USB-AUDIT-DATA -->", blocks + legacy_dom)
                     .replace("</body>", "<script>" + BROWSER_JS + "</script></body>"), encoding="utf-8")
     flags = [browser, "--headless=new", "--disable-background-networking", "--disable-extensions",
              "--no-first-run", "--no-default-browser-check", "--dump-dom",
