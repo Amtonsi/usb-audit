@@ -31,7 +31,7 @@
 <p id="empty-transfers" class="empty" hidden></p><div id="transfer-pages"></div>
 <p class="caption section-note">Сборщик связывает команды Проводника с наблюдаемой записью или изменением в выбранной локальной папке. Если подтверждения нет, отчёт показывает команду и оба пути.</p>
 <div id="command-results" hidden><div class="boxhead"><h3>Команды Проводника без подтверждения</h3><p class="caption" id="command-caption"></p></div>
-<div class="scroller"><table class="transfers-table" id="shell-commands"><thead><tr><th>Время и направление</th><th>Исходный файл</th><th>Файл назначения</th><th>Команда и результат</th><th>Процесс</th></tr></thead><tbody></tbody></table></div><div id="command-pages"></div></div></section>
+<div class="scroller"><table class="transfers-table" id="shell-commands"><thead><tr><th>Время и направление</th><th>Исходный файл</th><th>Файл назначения</th><th>Команда</th><th>Процесс</th></tr></thead><tbody></tbody></table></div><div id="command-pages"></div></div></section>
 <section class="box" id="operations" hidden><div class="boxhead"><h2>Файловые операции</h2><p class="caption" id="file-caption"></p></div>
 <div class="scroller"><table class="file-table" id="files"><colgroup><col style="width:16%"><col style="width:17%"><col style="width:20%"><col style="width:29%"><col style="width:18%"></colgroup><thead><tr><th>Время</th><th>Учётная запись</th><th>Действие</th><th>Файл на носителе</th><th>Процесс</th></tr></thead><tbody></tbody></table></div><p id="empty-files" class="empty" hidden></p><div id="file-pages"></div></section>
 <section class="box" id="archive-audit"><div class="boxhead"><h2>Действия с архивами</h2><p class="caption" id="archive-caption"></p></div>
@@ -113,6 +113,20 @@ function kernelObservation(t){
 function groupChanges(s){
     const latest=new Map(), groups=[], notifications=new Map();
     // Фильтр отчёта использует календарные дни в часовом поясе читателя.
+    const aliases=new Map();
+    for(const [index,volume] of s.volumes.entries()){
+        if(!volume)continue;
+        for(const alias of [volume.letter,...(Array.isArray(volume.paths)?volume.paths:[])]){
+            const root=pathKey(alias);
+            if(root)aliases.set(root,aliases.has(root) && aliases.get(root)!==index?null:index);
+        }
+    }
+    const roots=[...aliases.keys()].sort((a,b)=>b.length-a.length);
+    function fileKey(path){
+        const key=pathKey(path);
+        const root=roots.find(alias=>key.startsWith(alias+'\\'));
+        return root && aliases.get(root)!=null ? JSON.stringify([aliases.get(root),key.slice(root.length)]) : key;
+    }
     // Событие за соседний день должно оставаться доступным при выборе этого дня.
     const dayEnd=ms=>new Date(ms).setHours(23,59,59,999);
     // Путь на флешке может использоваться много раз. Привязываем источник только к
@@ -143,8 +157,8 @@ function groupChanges(s){
         if(isVolumeRoot(path,s.roots))continue;
         if(technicalPath(path) && (!e.oldPath || technicalPath(e.oldPath)))continue;
         if(e.volumeChange){
-            let list=notifications.get(path);
-            if(!list){list=[];notifications.set(path,list)}
+            let list=notifications.get(fileKey(e.path));
+            if(!list){list=[];notifications.set(fileKey(e.path),list)}
             const previous=list[list.length-1];
             // Windows может прислать несколько Changed при одном создании. Удаление
             // и новое создание того же имени всегда открывают отдельные строки.
@@ -167,7 +181,7 @@ function groupChanges(s){
             previous.count++;previous.time=e.time;
             linkCopies(previous,e);
         }else{
-            const group={time:e.time,first:e.time,dayEnd:dayEnd(e.time),account:e.account,
+            const group={time:e.time,first:e.time,dayEnd:dayEnd(e.time),account:e.account,actorSid:e.actorSid,
                 path:e.path,process:e.process,action:e.change,count:1};
             linkCopies(group,e);
             groups.push(group);latest.set(key,group);
@@ -177,7 +191,7 @@ function groupChanges(s){
     // с тем же путём в этом сеансе. Автор остаётся связан с записью Security.
     const visible=groups.filter(g=>{
         if(g.volumeChange)return true;
-        const list=notifications.get(pathKey(g.path));
+        const list=notifications.get(fileKey(g.path));
         if(!list)return true;
         const matchesWrite=g.action==='Запись данных', matchesDelete=g.action==='Использование права удаления';
         if(!matchesWrite && !matchesDelete)return true;
@@ -204,7 +218,7 @@ function groupChanges(s){
     for(const g of visible){
         for(const t of g.toUsb||[])shown.add(t);
         if(g.action!=='Запись данных' && !['created','changed','renamed'].includes(g.volumeChange))continue;
-        const path=pathKey(g.path);
+        const path=fileKey(g.path);
         if(!writesByPath.has(path))writesByPath.set(path,[]);
         writesByPath.get(path).push(g);
     }
@@ -215,7 +229,7 @@ function groupChanges(s){
         if((!kernelCopy(t) && !shellTransfer(t)) || t.direction!=='toUsb' || t.destinationEventUid || t.destinationRecordId!=null)continue;
         const nearby=new Set();
         const transferDay=dayEnd(t.time);
-        for(const k of new Set([pathKey(t.usbNtPath),pathKey(t.destination)])){
+        for(const k of new Set([fileKey(t.usbNtPath),fileKey(t.destination)])){
             const rows=writesByPath.get(k)||[];
             let lo=0,hi=rows.length;
             while(lo<hi){const mid=Math.floor((lo+hi)/2);if(rows[mid].first<t.time-4000)lo=mid+1;else hi=mid}
@@ -232,11 +246,25 @@ function groupChanges(s){
         if(!t || g.toUsb)continue;
         g.toUsb=new Set([t]);shown.add(t);
     }
+    // Уведомление тома не содержит имени. Показываем автора связанного
+    // обращения Windows, только если все доступные подтверждения согласуются.
+    for(const row of visible){
+        if(!row.volumeChange)continue;
+        const evidence=(row.accesses || []).slice();
+        for(const transfer of row.toUsb || []){
+            if(['write','readWrite'].includes(transfer.accountAccess) &&
+                Array.isArray(transfer.accountRecordIds) && transfer.accountRecordIds.length)evidence.push(transfer);
+        }
+        if(!evidence.length || evidence.some(e=>!e.account))continue;
+        const accounts=new Set(evidence.map(e=>norm(e.account)));
+        const sids=new Set(evidence.map(e=>norm(e.actorSid)).filter(Boolean));
+        if(accounts.size===1 && sids.size<=1)row.account=evidence[0].account;
+    }
     // ETW может установить оба пути и без события Security или уведомления каталога.
     // Также часть исходных событий может попасть в соседний архив.
     for(const t of s.transfers){
         if(t.direction==='toUsb' && !shown.has(t))
-            visible.push({time:t.time,path:t.destination,account:t.evidence==='observedMatchingContent' || t.accountAccess==='read'?'':t.account,
+            visible.push({time:t.time,path:t.destination,account:t.evidence==='observedMatchingContent' || t.accountAccess==='read' || t.accountSource==='processToken'?'':t.account,
                 process:t.evidence==='observedMatchingContent'?'':t.process,toUsb:new Set([t])});
     }
     return visible.sort((a,b)=>b.time-a.time);
@@ -319,7 +347,7 @@ function addRecord(record){
                 'Перемещено в корзину' : volumeActions.get(volumeChange);
             change=action;
         }
-        const e={time:ms,account:str(record.account),action,path:str(record.path),process:str(record.process),change,volumeChange,oldPath};
+        const e={time:ms,account:str(record.account),actorSid:str(record.actorSid),action,path:str(record.path),process:str(record.process),change,volumeChange,oldPath};
         e.uid=record.uid;e.windowsEvent=record.windowsEvent;
         if(record.recordId!=null && record.logEpoch)e.eventKey=JSON.stringify([record.logEpoch,record.recordId]);
         s.items.push(e); totalFiles++;
@@ -654,6 +682,7 @@ function drawTransfers(){
             digest.append(summary,el('span',e.sha256,'mono'));basis.append(digest);
         }else if(paired)basis.append(el('div',kernelCopy(e)?kernelObservation(e):'Совпали признаки чтения и записи','small'));
         const who=cell(tr,e.account || 'Не определена');
+        if(e.account && e.accountSource==='processToken')who.append(el('div','Владелец процесса','small'));
         if(e.account && Array.isArray(e.accountRecordIds) && e.accountRecordIds.length){
             const access={read:'Чтение источника',write:'Запись назначения',readWrite:'Чтение и запись'}[e.accountAccess];
             if(access)who.append(el('div',access+' · Security 4663 № '+e.accountRecordIds.join(', '),'small'));
@@ -678,7 +707,7 @@ function drawShellCommands(s,v){
         const tr=el('tr'),when=cell(tr,formatTime(e.time),'time');
         when.append(el('div',e.direction==='toUsb'?'Компьютер → USB':'USB → компьютер','small'));
         cell(tr,e.sourcePath,'mono');cell(tr,e.destination,'mono');
-        const result=cell(tr,shellCommandName(e));result.append(el('div','Результат не подтверждён','small'));
+        cell(tr,shellCommandName(e));
         const process=cell(tr,e.process || (e.processId?'':'—'),'mono');
         if(e.processId)process.append(el('div','PID '+e.processId,'small'));
         body.append(tr);
@@ -693,7 +722,7 @@ function drawFiles(){
     const hits=entries.filter(e=>visibleEvent(e,v));
     const body=$('files').tBodies[0];body.textContent='';
     for(const e of paged(hits,'file')){
-        const tr=el('tr');cell(tr,formatTime(e.time),'time');cell(tr,e.account||'—');
+        const tr=el('tr');cell(tr,formatTime(e.time),'time');cell(tr,e.account||'Не определена');
         const action=cell(tr,e.toUsb?'':e.action||'—');
         for(const t of e.toUsb||[]){
             const local=t.localPath,slash=local.lastIndexOf('\\');

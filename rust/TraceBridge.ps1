@@ -35,7 +35,7 @@ try {
                         foreach ($o in $trace.Drain()) {
                             [pscustomobject]@{kind='pair';operation='';from=$o.Pair.SourceNt;to=$o.Pair.DestinationNt
                                 time=[datetime]::new($o.Pair.WriteTicks,[DateTimeKind]::Utc).ToString('o')
-                                account=$o.Account;actorSid=$o.ActorSid;accountAccess=$o.Access;accountRecords=$o.Records
+                                account=$o.Account;actorSid=$o.ActorSid;accountAccess=$o.Access;accountRecords=$o.Records;accountSource=$o.AccountSource
                                 securityReadId=$o.Pair.SecurityReadId;securityWriteId=$o.Pair.SecurityWriteId;kernelWrite=$o.Pair.HasKernelWrite;readTime=[datetime]::new($o.Pair.ReadTicks,[DateTimeKind]::Utc).ToString('o');pid=$o.Pair.ProcessId}
                         }
                     )

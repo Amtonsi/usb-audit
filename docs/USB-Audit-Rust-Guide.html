@@ -36,7 +36,7 @@ code,pre{font: .88rem/1.45 Consolas,"Courier New",monospace}pre{padding:1rem;bac
 <body>
 <header class="top"><strong>USB-Audit</strong><nav aria-label="Навигация"><a href="#contents">Содержание</a><a href="#install">Установка</a><a href="#listing">Листинг</a><a href="https://github.com/Amtonsi">GitHub</a></nav></header>
 <main>
-<section class="cover" aria-labelledby="cover-title"><div class="cover-frame"><div class="cover-mark" aria-hidden="true">USB</div><div class="cover-title"><div class="edition-label">Windows 10 и 11 x64</div><h1 id="cover-title">USB-Audit</h1><p>Руководство и исходный код</p><p>2.0.4 · Amtonsi</p></div></div></section>
+<section class="cover" aria-labelledby="cover-title"><div class="cover-frame"><div class="cover-mark" aria-hidden="true">USB</div><div class="cover-title"><div class="edition-label">Windows 10 и 11 x64</div><h1 id="cover-title">USB-Audit</h1><p>Руководство и исходный код</p><p>2.0.5 · Amtonsi</p></div></div></section>
 <section id="contents" class="contents"><div class="contents-inner"><h2>Содержание</h2><nav aria-label="Главы"><ol>
 <li><a href="#architecture"><span>01</span>Назначение, Rust и алгоритм</a></li><li><a href="#install"><span>02</span>Установка и первый запуск</a></li>
 <li><a href="#report"><span>03</span>Журнал и файловые операции</a></li><li><a href="#tests"><span>04</span>Тестирование и диагностика</a></li>
@@ -90,7 +90,7 @@ code,pre{font: .88rem/1.45 Consolas,"Courier New",monospace}pre{padding:1rem;bac
 <tr><td>Локальные администраторы</td><td>Обслуживают базу и архивы с повышенными правами. Штатное удаление программы дополнительно сверяет SID ответственного.</td></tr>
 </tbody></table>
 <p>Архивная папка имеет отдельный список прав. Аудит успешных и отклонённых попыток записи, удаления и изменения прав опирается на события Windows 4656 и 4663. Для их появления включите аудит файловой системы в Windows.</p>
-<h3>Перенос в архив</h3><p>В основном окне журнала нажмите «Перенести в архив» и подтвердите действие. Кнопка доступна администратору, выбранному при установке. Активные записи перейдут в архив, а служба продолжит сбор после краткого перезапуска.</p><h3>Удаление закрытого архива</h3><ol><li>В просмотрщике нажмите «Архивы…», выберите архив и нажмите «Удалить архив». Установщик также поддерживает удаление архива.</li><li>Подтвердите запрос Windows учётной записью администратора, выбранного при установке.</li><li>Подтвердите удаление выбранного архива. Файл и входящие в архив записи удаляются. Активный журнал получает запись с именем архива, учётной записью и количеством удалённых записей.</li></ol><p>Путь к базе и архивам хранится в <code>HKLM\SOFTWARE\UsbAuditRustSetup</code>, значение <code>DataDir</code>. Архивные отчёты формируются из записей базы. При обслуживании создавайте копию базы и архивов. Операции обслуживания кратковременно перезапускают службу. Разрыв наблюдения отмечается в журнале. События из этого периода могут быть без привязки к сеансу СНИ.</p>
+<p>Начиная с 2.0.5, в строках файловых операций показывается учётная запись из связанных событий Windows, если они указывают на одного пользователя. В таблице переносов имя из токена отмечается как «Владелец процесса». Если учётную запись установить не удалось, отчёт показывает «Не определена». В таблице команд Проводника отображается название команды.</p><h3>Перенос в архив</h3><p>В основном окне журнала нажмите «Перенести в архив» и подтвердите действие. В запросе Windows подтвердите операцию учётной записью администратора, выбранного при установке. Активные записи перейдут в архив, а служба продолжит сбор после краткого перезапуска.</p><h3>Удаление закрытого архива</h3><ol><li>В просмотрщике нажмите «Архивы…», выберите архив и нажмите «Удалить архив». Установщик также поддерживает удаление архива.</li><li>Подтвердите запрос Windows учётной записью администратора, выбранного при установке.</li><li>Подтвердите удаление выбранного архива. Файл и входящие в архив записи удаляются. Активный журнал получает запись с именем архива, учётной записью и количеством удалённых записей.</li></ol><p>Путь к базе и архивам хранится в <code>HKLM\SOFTWARE\UsbAuditRustSetup</code>, значение <code>DataDir</code>. Архивные отчёты формируются из записей базы. При обслуживании создавайте копию базы и архивов. Операции обслуживания кратковременно перезапускают службу. Разрыв наблюдения отмечается в журнале. События из этого периода могут быть без привязки к сеансу СНИ.</p>
 <pre class="commands"><code>.\Manage-Service.ps1 -Action Archive
 .\Manage-Service.ps1 -Action DeleteArchive -ArchiveName "&lt;имя архива&gt;"
 .\Manage-Service.ps1 -Action Export -Path C:\Test\usb-events.jsonl
@@ -295,6 +295,7 @@ struct Trace {
     actor_sid: Option&lt;String&gt;,
     account_records: Option&lt;Vec&lt;i64&gt;&gt;,
     account_access: Option&lt;String&gt;,
+    account_source: Option&lt;String&gt;,
 }
 fn mounted(path: &amp;str, aliases: impl Iterator&lt;Item = (String, String)&gt;) -&gt; Option&lt;String&gt; {
     let input = path.to_ascii_lowercase();
@@ -334,7 +335,7 @@ impl Frame {
             Some(json!({&quot;type&quot;:if shell{&quot;shellCommand&quot;}else{&quot;transfer&quot;},&quot;uid&quot;:uuid::Uuid::new_v4().to_string(),
                 &quot;session&quot;:owner.id,&quot;deviceId&quot;:owner.device.device_id,&quot;time&quot;:e.time,&quot;direction&quot;:direction,&quot;localPath&quot;:local,
                 &quot;sourcePath&quot;:source,&quot;destination&quot;:target,&quot;path&quot;:usb,&quot;processId&quot;:e.pid,&quot;operation&quot;:e.operation,
-                &quot;account&quot;:e.account,&quot;actorSid&quot;:e.actor_sid,&quot;accountRecordIds&quot;:e.account_records,&quot;accountAccess&quot;:e.account_access,
+                &quot;account&quot;:e.account,&quot;actorSid&quot;:e.actor_sid,&quot;accountRecordIds&quot;:e.account_records,&quot;accountAccess&quot;:e.account_access,&quot;accountSource&quot;:e.account_source,
                 &quot;source&quot;:if shell{&quot;Shell-Core ETW 18905&quot;}else if e.security_read_id&gt;0 {&quot;auditedReadPairedWrite&quot;}else if e.security_write_id&gt;0 &amp;&amp; !e.kernel_write {&quot;kernelReadSecurityWrite&quot;}else{&quot;kernelFileEtw&quot;},
                 &quot;evidence&quot;:if shell{&quot;shellOutcomeUnknown&quot;}else if e.security_read_id&gt;0 {&quot;pairedAccess&quot;}else{&quot;pairedKernelAccess&quot;},&quot;sourceRecordId&quot;:(e.security_read_id&gt;0).then_some(e.security_read_id),&quot;logEpoch&quot;:s.epoch,&quot;destinationRecordId&quot;:(e.security_write_id&gt;0).then_some(e.security_write_id),&quot;windowsEvent&quot;:if e.security_read_id&gt;0 || e.security_write_id&gt;0 {Some(json!({&quot;channel&quot;:&quot;Security&quot;,&quot;provider&quot;:&quot;Microsoft-Windows-Security-Auditing&quot;,&quot;eventId&quot;:4663,&quot;recordId&quot;:e.security_read_id.max(e.security_write_id),&quot;epoch&quot;:s.epoch}))}else{None}}))
         }).collect()
@@ -2971,7 +2972,7 @@ mod cursor_tests {
 </code></pre></details>
 <details><summary>rust/Cargo.toml</summary><pre><code>[package]
 name = &quot;usb-audit&quot;
-version = &quot;2.0.4&quot;
+version = &quot;2.0.5&quot;
 edition = &quot;2021&quot;
 license = &quot;MIT&quot;
 
@@ -3379,7 +3380,7 @@ checksum = &quot;a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e24656
 
 [[package]]
 name = &quot;usb-audit&quot;
-version = &quot;2.0.4&quot;
+version = &quot;2.0.5&quot;
 dependencies = [
  &quot;anyhow&quot;,
  &quot;base64&quot;,
@@ -3741,7 +3742,7 @@ code,pre{font: .88rem/1.45 Consolas,&quot;Courier New&quot;,monospace}pre{paddin
 &lt;body&gt;
 &lt;header class=&quot;top&quot;&gt;&lt;strong&gt;USB-Audit&lt;/strong&gt;&lt;nav aria-label=&quot;Навигация&quot;&gt;&lt;a href=&quot;#contents&quot;&gt;Содержание&lt;/a&gt;&lt;a href=&quot;#install&quot;&gt;Установка&lt;/a&gt;&lt;a href=&quot;#listing&quot;&gt;Листинг&lt;/a&gt;&lt;a href=&quot;https://github.com/Amtonsi&quot;&gt;GitHub&lt;/a&gt;&lt;/nav&gt;&lt;/header&gt;
 &lt;main&gt;
-&lt;section class=&quot;cover&quot; aria-labelledby=&quot;cover-title&quot;&gt;&lt;div class=&quot;cover-frame&quot;&gt;&lt;div class=&quot;cover-mark&quot; aria-hidden=&quot;true&quot;&gt;USB&lt;/div&gt;&lt;div class=&quot;cover-title&quot;&gt;&lt;div class=&quot;edition-label&quot;&gt;Windows 10 и 11 x64&lt;/div&gt;&lt;h1 id=&quot;cover-title&quot;&gt;USB-Audit&lt;/h1&gt;&lt;p&gt;Руководство и исходный код&lt;/p&gt;&lt;p&gt;2.0.4 &#183; Amtonsi&lt;/p&gt;&lt;/div&gt;&lt;/div&gt;&lt;/section&gt;
+&lt;section class=&quot;cover&quot; aria-labelledby=&quot;cover-title&quot;&gt;&lt;div class=&quot;cover-frame&quot;&gt;&lt;div class=&quot;cover-mark&quot; aria-hidden=&quot;true&quot;&gt;USB&lt;/div&gt;&lt;div class=&quot;cover-title&quot;&gt;&lt;div class=&quot;edition-label&quot;&gt;Windows 10 и 11 x64&lt;/div&gt;&lt;h1 id=&quot;cover-title&quot;&gt;USB-Audit&lt;/h1&gt;&lt;p&gt;Руководство и исходный код&lt;/p&gt;&lt;p&gt;2.0.5 &#183; Amtonsi&lt;/p&gt;&lt;/div&gt;&lt;/div&gt;&lt;/section&gt;
 &lt;section id=&quot;contents&quot; class=&quot;contents&quot;&gt;&lt;div class=&quot;contents-inner&quot;&gt;&lt;h2&gt;Содержание&lt;/h2&gt;&lt;nav aria-label=&quot;Главы&quot;&gt;&lt;ol&gt;
 &lt;li&gt;&lt;a href=&quot;#architecture&quot;&gt;&lt;span&gt;01&lt;/span&gt;Назначение, Rust и алгоритм&lt;/a&gt;&lt;/li&gt;&lt;li&gt;&lt;a href=&quot;#install&quot;&gt;&lt;span&gt;02&lt;/span&gt;Установка и первый запуск&lt;/a&gt;&lt;/li&gt;
 &lt;li&gt;&lt;a href=&quot;#report&quot;&gt;&lt;span&gt;03&lt;/span&gt;Журнал и файловые операции&lt;/a&gt;&lt;/li&gt;&lt;li&gt;&lt;a href=&quot;#tests&quot;&gt;&lt;span&gt;04&lt;/span&gt;Тестирование и диагностика&lt;/a&gt;&lt;/li&gt;
@@ -3795,7 +3796,7 @@ code,pre{font: .88rem/1.45 Consolas,&quot;Courier New&quot;,monospace}pre{paddin
 &lt;tr&gt;&lt;td&gt;Локальные администраторы&lt;/td&gt;&lt;td&gt;Обслуживают базу и архивы с повышенными правами. Штатное удаление программы дополнительно сверяет SID ответственного.&lt;/td&gt;&lt;/tr&gt;
 &lt;/tbody&gt;&lt;/table&gt;
 &lt;p&gt;Архивная папка имеет отдельный список прав. Аудит успешных и отклонённых попыток записи, удаления и изменения прав опирается на события Windows 4656 и 4663. Для их появления включите аудит файловой системы в Windows.&lt;/p&gt;
-&lt;h3&gt;Перенос в архив&lt;/h3&gt;&lt;p&gt;В основном окне журнала нажмите &#171;Перенести в архив&#187; и подтвердите действие. Кнопка доступна администратору, выбранному при установке. Активные записи перейдут в архив, а служба продолжит сбор после краткого перезапуска.&lt;/p&gt;&lt;h3&gt;Удаление закрытого архива&lt;/h3&gt;&lt;ol&gt;&lt;li&gt;В просмотрщике нажмите &#171;Архивы…&#187;, выберите архив и нажмите &#171;Удалить архив&#187;. Установщик также поддерживает удаление архива.&lt;/li&gt;&lt;li&gt;Подтвердите запрос Windows учётной записью администратора, выбранного при установке.&lt;/li&gt;&lt;li&gt;Подтвердите удаление выбранного архива. Файл и входящие в архив записи удаляются. Активный журнал получает запись с именем архива, учётной записью и количеством удалённых записей.&lt;/li&gt;&lt;/ol&gt;&lt;p&gt;Путь к базе и архивам хранится в &lt;code&gt;HKLM\SOFTWARE\UsbAuditRustSetup&lt;/code&gt;, значение &lt;code&gt;DataDir&lt;/code&gt;. Архивные отчёты формируются из записей базы. При обслуживании создавайте копию базы и архивов. Операции обслуживания кратковременно перезапускают службу. Разрыв наблюдения отмечается в журнале. События из этого периода могут быть без привязки к сеансу СНИ.&lt;/p&gt;
+&lt;p&gt;Начиная с 2.0.5, в строках файловых операций показывается учётная запись из связанных событий Windows, если они указывают на одного пользователя. В таблице переносов имя из токена отмечается как &#171;Владелец процесса&#187;. Если учётную запись установить не удалось, отчёт показывает &#171;Не определена&#187;. В таблице команд Проводника отображается название команды.&lt;/p&gt;&lt;h3&gt;Перенос в архив&lt;/h3&gt;&lt;p&gt;В основном окне журнала нажмите &#171;Перенести в архив&#187; и подтвердите действие. В запросе Windows подтвердите операцию учётной записью администратора, выбранного при установке. Активные записи перейдут в архив, а служба продолжит сбор после краткого перезапуска.&lt;/p&gt;&lt;h3&gt;Удаление закрытого архива&lt;/h3&gt;&lt;ol&gt;&lt;li&gt;В просмотрщике нажмите &#171;Архивы…&#187;, выберите архив и нажмите &#171;Удалить архив&#187;. Установщик также поддерживает удаление архива.&lt;/li&gt;&lt;li&gt;Подтвердите запрос Windows учётной записью администратора, выбранного при установке.&lt;/li&gt;&lt;li&gt;Подтвердите удаление выбранного архива. Файл и входящие в архив записи удаляются. Активный журнал получает запись с именем архива, учётной записью и количеством удалённых записей.&lt;/li&gt;&lt;/ol&gt;&lt;p&gt;Путь к базе и архивам хранится в &lt;code&gt;HKLM\SOFTWARE\UsbAuditRustSetup&lt;/code&gt;, значение &lt;code&gt;DataDir&lt;/code&gt;. Архивные отчёты формируются из записей базы. При обслуживании создавайте копию базы и архивов. Операции обслуживания кратковременно перезапускают службу. Разрыв наблюдения отмечается в журнале. События из этого периода могут быть без привязки к сеансу СНИ.&lt;/p&gt;
 &lt;pre class=&quot;commands&quot;&gt;&lt;code&gt;.\Manage-Service.ps1 -Action Archive
 .\Manage-Service.ps1 -Action DeleteArchive -ArchiveName &quot;&amp;lt;имя архива&amp;gt;&quot;
 .\Manage-Service.ps1 -Action Export -Path C:\Test\usb-events.jsonl
@@ -4627,8 +4628,7 @@ class Reader : Form {
         string folder=Registry.GetValue(Registration,&quot;InstallDir&quot;,null) as string;
         if(String.IsNullOrEmpty(folder) ||
             !String.Equals(folder,Path.GetDirectoryName(Application.ExecutablePath),StringComparison.OrdinalIgnoreCase))return null;
-        string script=Path.Combine(folder,&quot;USB-Audit-Archive.ps1&quot;);
-        return File.Exists(script)?script:null;
+        return Path.Combine(folder,&quot;USB-Audit-Archive.ps1&quot;);
     }
     static bool CanManageArchives(){
         using(var identity=WindowsIdentity.GetCurrent()){
@@ -4638,7 +4638,7 @@ class Reader : Form {
     }
     bool CanManageReport(){
         string data=Registry.GetValue(Registration,&quot;DataDir&quot;,null) as string;
-        return CanManageArchives() &amp;&amp; !String.IsNullOrEmpty(data) &amp;&amp;
+        return RegisteredScript()!=null &amp;&amp; Registry.GetValue(Registration,&quot;ManagerSid&quot;,null) is string &amp;&amp; !String.IsNullOrEmpty(data) &amp;&amp;
             String.Equals(Path.GetFullPath(report),Path.Combine(data,@&quot;Reports\USB-Audit.html&quot;),StringComparison.OrdinalIgnoreCase);
     }
     static string ArchiveName(string source){
@@ -4668,6 +4668,7 @@ class Reader : Form {
         if(!CanManageArchives() || !new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))
             throw new UnauthorizedAccessException(&quot;Управление архивами требует прав администратора, выбранного при установке.&quot;);
         string script=RegisteredScript();
+        if(!File.Exists(script))throw new FileNotFoundException(&quot;Компонент управления архивами отсутствует. Переустановите USB-Audit.&quot;);
         string action=source==null?&quot;Archive&quot;:&quot;DeleteArchive -ArchiveName \&quot;&quot;+ArchiveName(&quot;Archive/&quot;+source)+&quot;\&quot;&quot;;
         string shell=Path.Combine(Environment.SystemDirectory,@&quot;WindowsPowerShell\v1.0\powershell.exe&quot;);
         var info=new ProcessStartInfo(shell,&quot;-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \&quot;&quot;+script+&quot;\&quot; -ManageFromReader -Action &quot;+action){
@@ -5441,7 +5442,8 @@ try {
                  &quot;09bfd8e77fb6bbfbe1566f7f038c911967954904b56999c044637450d0779d60&quot;:  &quot;2.0.0&quot;,
                  &quot;3ce9d2eb56ee515391bf8ee30e7967e630acc88c0fb2b2ab61fe8c98b246883d&quot;:  &quot;2.0.1&quot;,
                  &quot;2dfa044380713140142787bec958cc4b84c0afef7e9cfe1aa3807a4a9b8ed302&quot;:  &quot;2.0.2&quot;,
-                 &quot;afc91bf6d303f3679f5182c3a1b856eeabcbb1a6e477f781619d13b902a8b7b3&quot;:  &quot;2.0.3&quot;
+                 &quot;afc91bf6d303f3679f5182c3a1b856eeabcbb1a6e477f781619d13b902a8b7b3&quot;:  &quot;2.0.3&quot;,
+                 &quot;ef64f5b24992dc7cffd7284beca5671e67dc9621356315a1f1960969ee33a9f0&quot;:  &quot;2.0.4&quot;
              }
 }
 </code></pre></details>
@@ -6133,7 +6135,7 @@ try {
                         foreach ($o in $trace.Drain()) {
                             [pscustomobject]@{kind=&#39;pair&#39;;operation=&#39;&#39;;from=$o.Pair.SourceNt;to=$o.Pair.DestinationNt
                                 time=[datetime]::new($o.Pair.WriteTicks,[DateTimeKind]::Utc).ToString(&#39;o&#39;)
-                                account=$o.Account;actorSid=$o.ActorSid;accountAccess=$o.Access;accountRecords=$o.Records
+                                account=$o.Account;actorSid=$o.ActorSid;accountAccess=$o.Access;accountRecords=$o.Records;accountSource=$o.AccountSource
                                 securityReadId=$o.Pair.SecurityReadId;securityWriteId=$o.Pair.SecurityWriteId;kernelWrite=$o.Pair.HasKernelWrite;readTime=[datetime]::new($o.Pair.ReadTicks,[DateTimeKind]::Utc).ToString(&#39;o&#39;);pid=$o.Pair.ProcessId}
                         }
                     )
@@ -6171,6 +6173,8 @@ try {
 </code></pre></details>
 <details><summary>rust/TraceObserver.cs</summary><pre><code>using System;
 using System.Linq;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
 using System.Collections.Generic;
 
 // Both directions consume the same ETW session. Ambiguous candidates stay unpaired.
@@ -6198,7 +6202,7 @@ public sealed class UsbRustObserver : IDisposable {
     }
     public sealed class Observation {
         public UsbAuditTransferMatcher.Pair Pair;
-        public string Account, ActorSid, Access;
+        public string Account, ActorSid, Access, AccountSource;
         public long[] Records;
     }
     readonly List&lt;AuditRef&gt; audited = new List&lt;AuditRef&gt;();
@@ -6232,7 +6236,11 @@ public sealed class UsbRustObserver : IDisposable {
         var candidates=audited.Where(e=&gt;e.ProcessId==pair.ProcessId &amp;&amp; (
             MatchesAccess(e,pair.SourceNt,pair.ReadTicks,1,pair.SecurityReadId) ||
             MatchesAccess(e,pair.DestinationNt,pair.WriteTicks,6,pair.SecurityWriteId))).ToArray();
-        if(candidates.Length==0 || candidates.Any(e=&gt;String.IsNullOrWhiteSpace(e.ActorSid) ||
+        if(candidates.Length==0){
+            ResolveProcessOwner(result);
+            return result;
+        }
+        if(candidates.Any(e=&gt;String.IsNullOrWhiteSpace(e.ActorSid) ||
             String.IsNullOrWhiteSpace(e.Account))) return result;
         var identity=candidates[0];
         if(candidates.Any(e=&gt;!String.Equals(e.ActorSid,identity.ActorSid,StringComparison.OrdinalIgnoreCase)))
@@ -6245,6 +6253,39 @@ public sealed class UsbRustObserver : IDisposable {
         result.Records=candidates.Select(e=&gt;e.Number).Distinct().OrderBy(n=&gt;n).ToArray();
         return result;
     }
+    [DllImport(&quot;kernel32.dll&quot;)]
+    static extern IntPtr OpenProcess(uint access, bool inherit, int processId);
+    [DllImport(&quot;kernel32.dll&quot;)]
+    static extern bool GetProcessTimes(IntPtr process, out long creation, out long exit, out long kernel, out long user);
+    [DllImport(&quot;advapi32.dll&quot;)]
+    static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+    [DllImport(&quot;kernel32.dll&quot;)]
+    static extern bool CloseHandle(IntPtr handle);
+
+    static void ResolveProcessOwner(Observation result){
+        var pair=result.Pair;
+        var process=OpenProcess(0x1000,false,pair.ProcessId); // PROCESS_QUERY_LIMITED_INFORMATION
+        if(process==IntPtr.Zero)return;
+        try {
+            long creation, exit, kernel, user;
+            // Check the creation time and read the token through the same handle.
+            if(!GetProcessTimes(process,out creation,out exit,out kernel,out user) ||
+                creation&lt;=0 || DateTime.FromFileTimeUtc(creation).Ticks&gt;Math.Min(pair.ReadTicks,pair.WriteTicks) ||
+                (exit&gt;0 &amp;&amp; DateTime.FromFileTimeUtc(exit).Ticks&lt;Math.Max(pair.ReadTicks,pair.WriteTicks)))return;
+            IntPtr token;
+            if(!OpenProcessToken(process,0x0008,out token))return; // TOKEN_QUERY
+            try {
+                using(var identity=new WindowsIdentity(token)){
+                    if(identity.User==null)return;
+                    result.ActorSid=identity.User.Value;
+                    try {result.Account=identity.Name;}
+                    catch(IdentityNotMappedException){result.Account=result.ActorSid;}
+                    result.AccountSource=&quot;processToken&quot;;
+                }
+            } finally {CloseHandle(token);}
+        } finally {CloseHandle(process);}
+    }
+
     static bool MatchesAccess(AuditRef entry,string path,long ticks,int mask,long recordId) {
         return (entry.Mask&amp;mask)!=0 &amp;&amp; String.Equals(entry.Path,path,StringComparison.OrdinalIgnoreCase) &amp;&amp;
             (entry.Number==recordId || Math.Abs(entry.Ticks-ticks)&lt;=TimeSpan.TicksPerSecond);
@@ -8848,7 +8889,7 @@ Write-Output $destination
 &lt;p id=&quot;empty-transfers&quot; class=&quot;empty&quot; hidden&gt;&lt;/p&gt;&lt;div id=&quot;transfer-pages&quot;&gt;&lt;/div&gt;
 &lt;p class=&quot;caption section-note&quot;&gt;Сборщик связывает команды Проводника с наблюдаемой записью или изменением в выбранной локальной папке. Если подтверждения нет, отчёт показывает команду и оба пути.&lt;/p&gt;
 &lt;div id=&quot;command-results&quot; hidden&gt;&lt;div class=&quot;boxhead&quot;&gt;&lt;h3&gt;Команды Проводника без подтверждения&lt;/h3&gt;&lt;p class=&quot;caption&quot; id=&quot;command-caption&quot;&gt;&lt;/p&gt;&lt;/div&gt;
-&lt;div class=&quot;scroller&quot;&gt;&lt;table class=&quot;transfers-table&quot; id=&quot;shell-commands&quot;&gt;&lt;thead&gt;&lt;tr&gt;&lt;th&gt;Время и направление&lt;/th&gt;&lt;th&gt;Исходный файл&lt;/th&gt;&lt;th&gt;Файл назначения&lt;/th&gt;&lt;th&gt;Команда и результат&lt;/th&gt;&lt;th&gt;Процесс&lt;/th&gt;&lt;/tr&gt;&lt;/thead&gt;&lt;tbody&gt;&lt;/tbody&gt;&lt;/table&gt;&lt;/div&gt;&lt;div id=&quot;command-pages&quot;&gt;&lt;/div&gt;&lt;/div&gt;&lt;/section&gt;
+&lt;div class=&quot;scroller&quot;&gt;&lt;table class=&quot;transfers-table&quot; id=&quot;shell-commands&quot;&gt;&lt;thead&gt;&lt;tr&gt;&lt;th&gt;Время и направление&lt;/th&gt;&lt;th&gt;Исходный файл&lt;/th&gt;&lt;th&gt;Файл назначения&lt;/th&gt;&lt;th&gt;Команда&lt;/th&gt;&lt;th&gt;Процесс&lt;/th&gt;&lt;/tr&gt;&lt;/thead&gt;&lt;tbody&gt;&lt;/tbody&gt;&lt;/table&gt;&lt;/div&gt;&lt;div id=&quot;command-pages&quot;&gt;&lt;/div&gt;&lt;/div&gt;&lt;/section&gt;
 &lt;section class=&quot;box&quot; id=&quot;operations&quot; hidden&gt;&lt;div class=&quot;boxhead&quot;&gt;&lt;h2&gt;Файловые операции&lt;/h2&gt;&lt;p class=&quot;caption&quot; id=&quot;file-caption&quot;&gt;&lt;/p&gt;&lt;/div&gt;
 &lt;div class=&quot;scroller&quot;&gt;&lt;table class=&quot;file-table&quot; id=&quot;files&quot;&gt;&lt;colgroup&gt;&lt;col style=&quot;width:16%&quot;&gt;&lt;col style=&quot;width:17%&quot;&gt;&lt;col style=&quot;width:20%&quot;&gt;&lt;col style=&quot;width:29%&quot;&gt;&lt;col style=&quot;width:18%&quot;&gt;&lt;/colgroup&gt;&lt;thead&gt;&lt;tr&gt;&lt;th&gt;Время&lt;/th&gt;&lt;th&gt;Учётная запись&lt;/th&gt;&lt;th&gt;Действие&lt;/th&gt;&lt;th&gt;Файл на носителе&lt;/th&gt;&lt;th&gt;Процесс&lt;/th&gt;&lt;/tr&gt;&lt;/thead&gt;&lt;tbody&gt;&lt;/tbody&gt;&lt;/table&gt;&lt;/div&gt;&lt;p id=&quot;empty-files&quot; class=&quot;empty&quot; hidden&gt;&lt;/p&gt;&lt;div id=&quot;file-pages&quot;&gt;&lt;/div&gt;&lt;/section&gt;
 &lt;section class=&quot;box&quot; id=&quot;archive-audit&quot;&gt;&lt;div class=&quot;boxhead&quot;&gt;&lt;h2&gt;Действия с архивами&lt;/h2&gt;&lt;p class=&quot;caption&quot; id=&quot;archive-caption&quot;&gt;&lt;/p&gt;&lt;/div&gt;
@@ -8930,6 +8971,20 @@ function kernelObservation(t){
 function groupChanges(s){
     const latest=new Map(), groups=[], notifications=new Map();
     // Фильтр отчёта использует календарные дни в часовом поясе читателя.
+    const aliases=new Map();
+    for(const [index,volume] of s.volumes.entries()){
+        if(!volume)continue;
+        for(const alias of [volume.letter,...(Array.isArray(volume.paths)?volume.paths:[])]){
+            const root=pathKey(alias);
+            if(root)aliases.set(root,aliases.has(root) &amp;&amp; aliases.get(root)!==index?null:index);
+        }
+    }
+    const roots=[...aliases.keys()].sort((a,b)=&gt;b.length-a.length);
+    function fileKey(path){
+        const key=pathKey(path);
+        const root=roots.find(alias=&gt;key.startsWith(alias+&#39;\\&#39;));
+        return root &amp;&amp; aliases.get(root)!=null ? JSON.stringify([aliases.get(root),key.slice(root.length)]) : key;
+    }
     // Событие за соседний день должно оставаться доступным при выборе этого дня.
     const dayEnd=ms=&gt;new Date(ms).setHours(23,59,59,999);
     // Путь на флешке может использоваться много раз. Привязываем источник только к
@@ -8960,8 +9015,8 @@ function groupChanges(s){
         if(isVolumeRoot(path,s.roots))continue;
         if(technicalPath(path) &amp;&amp; (!e.oldPath || technicalPath(e.oldPath)))continue;
         if(e.volumeChange){
-            let list=notifications.get(path);
-            if(!list){list=[];notifications.set(path,list)}
+            let list=notifications.get(fileKey(e.path));
+            if(!list){list=[];notifications.set(fileKey(e.path),list)}
             const previous=list[list.length-1];
             // Windows может прислать несколько Changed при одном создании. Удаление
             // и новое создание того же имени всегда открывают отдельные строки.
@@ -8984,7 +9039,7 @@ function groupChanges(s){
             previous.count++;previous.time=e.time;
             linkCopies(previous,e);
         }else{
-            const group={time:e.time,first:e.time,dayEnd:dayEnd(e.time),account:e.account,
+            const group={time:e.time,first:e.time,dayEnd:dayEnd(e.time),account:e.account,actorSid:e.actorSid,
                 path:e.path,process:e.process,action:e.change,count:1};
             linkCopies(group,e);
             groups.push(group);latest.set(key,group);
@@ -8994,7 +9049,7 @@ function groupChanges(s){
     // с тем же путём в этом сеансе. Автор остаётся связан с записью Security.
     const visible=groups.filter(g=&gt;{
         if(g.volumeChange)return true;
-        const list=notifications.get(pathKey(g.path));
+        const list=notifications.get(fileKey(g.path));
         if(!list)return true;
         const matchesWrite=g.action===&#39;Запись данных&#39;, matchesDelete=g.action===&#39;Использование права удаления&#39;;
         if(!matchesWrite &amp;&amp; !matchesDelete)return true;
@@ -9021,7 +9076,7 @@ function groupChanges(s){
     for(const g of visible){
         for(const t of g.toUsb||[])shown.add(t);
         if(g.action!==&#39;Запись данных&#39; &amp;&amp; ![&#39;created&#39;,&#39;changed&#39;,&#39;renamed&#39;].includes(g.volumeChange))continue;
-        const path=pathKey(g.path);
+        const path=fileKey(g.path);
         if(!writesByPath.has(path))writesByPath.set(path,[]);
         writesByPath.get(path).push(g);
     }
@@ -9032,7 +9087,7 @@ function groupChanges(s){
         if((!kernelCopy(t) &amp;&amp; !shellTransfer(t)) || t.direction!==&#39;toUsb&#39; || t.destinationEventUid || t.destinationRecordId!=null)continue;
         const nearby=new Set();
         const transferDay=dayEnd(t.time);
-        for(const k of new Set([pathKey(t.usbNtPath),pathKey(t.destination)])){
+        for(const k of new Set([fileKey(t.usbNtPath),fileKey(t.destination)])){
             const rows=writesByPath.get(k)||[];
             let lo=0,hi=rows.length;
             while(lo&lt;hi){const mid=Math.floor((lo+hi)/2);if(rows[mid].first&lt;t.time-4000)lo=mid+1;else hi=mid}
@@ -9049,11 +9104,25 @@ function groupChanges(s){
         if(!t || g.toUsb)continue;
         g.toUsb=new Set([t]);shown.add(t);
     }
+    // Уведомление тома не содержит имени. Показываем автора связанного
+    // обращения Windows, только если все доступные подтверждения согласуются.
+    for(const row of visible){
+        if(!row.volumeChange)continue;
+        const evidence=(row.accesses || []).slice();
+        for(const transfer of row.toUsb || []){
+            if([&#39;write&#39;,&#39;readWrite&#39;].includes(transfer.accountAccess) &amp;&amp;
+                Array.isArray(transfer.accountRecordIds) &amp;&amp; transfer.accountRecordIds.length)evidence.push(transfer);
+        }
+        if(!evidence.length || evidence.some(e=&gt;!e.account))continue;
+        const accounts=new Set(evidence.map(e=&gt;norm(e.account)));
+        const sids=new Set(evidence.map(e=&gt;norm(e.actorSid)).filter(Boolean));
+        if(accounts.size===1 &amp;&amp; sids.size&lt;=1)row.account=evidence[0].account;
+    }
     // ETW может установить оба пути и без события Security или уведомления каталога.
     // Также часть исходных событий может попасть в соседний архив.
     for(const t of s.transfers){
         if(t.direction===&#39;toUsb&#39; &amp;&amp; !shown.has(t))
-            visible.push({time:t.time,path:t.destination,account:t.evidence===&#39;observedMatchingContent&#39; || t.accountAccess===&#39;read&#39;?&#39;&#39;:t.account,
+            visible.push({time:t.time,path:t.destination,account:t.evidence===&#39;observedMatchingContent&#39; || t.accountAccess===&#39;read&#39; || t.accountSource===&#39;processToken&#39;?&#39;&#39;:t.account,
                 process:t.evidence===&#39;observedMatchingContent&#39;?&#39;&#39;:t.process,toUsb:new Set([t])});
     }
     return visible.sort((a,b)=&gt;b.time-a.time);
@@ -9136,7 +9205,7 @@ function addRecord(record){
                 &#39;Перемещено в корзину&#39; : volumeActions.get(volumeChange);
             change=action;
         }
-        const e={time:ms,account:str(record.account),action,path:str(record.path),process:str(record.process),change,volumeChange,oldPath};
+        const e={time:ms,account:str(record.account),actorSid:str(record.actorSid),action,path:str(record.path),process:str(record.process),change,volumeChange,oldPath};
         e.uid=record.uid;e.windowsEvent=record.windowsEvent;
         if(record.recordId!=null &amp;&amp; record.logEpoch)e.eventKey=JSON.stringify([record.logEpoch,record.recordId]);
         s.items.push(e); totalFiles++;
@@ -9471,6 +9540,7 @@ function drawTransfers(){
             digest.append(summary,el(&#39;span&#39;,e.sha256,&#39;mono&#39;));basis.append(digest);
         }else if(paired)basis.append(el(&#39;div&#39;,kernelCopy(e)?kernelObservation(e):&#39;Совпали признаки чтения и записи&#39;,&#39;small&#39;));
         const who=cell(tr,e.account || &#39;Не определена&#39;);
+        if(e.account &amp;&amp; e.accountSource===&#39;processToken&#39;)who.append(el(&#39;div&#39;,&#39;Владелец процесса&#39;,&#39;small&#39;));
         if(e.account &amp;&amp; Array.isArray(e.accountRecordIds) &amp;&amp; e.accountRecordIds.length){
             const access={read:&#39;Чтение источника&#39;,write:&#39;Запись назначения&#39;,readWrite:&#39;Чтение и запись&#39;}[e.accountAccess];
             if(access)who.append(el(&#39;div&#39;,access+&#39; &#183; Security 4663 № &#39;+e.accountRecordIds.join(&#39;, &#39;),&#39;small&#39;));
@@ -9495,7 +9565,7 @@ function drawShellCommands(s,v){
         const tr=el(&#39;tr&#39;),when=cell(tr,formatTime(e.time),&#39;time&#39;);
         when.append(el(&#39;div&#39;,e.direction===&#39;toUsb&#39;?&#39;Компьютер → USB&#39;:&#39;USB → компьютер&#39;,&#39;small&#39;));
         cell(tr,e.sourcePath,&#39;mono&#39;);cell(tr,e.destination,&#39;mono&#39;);
-        const result=cell(tr,shellCommandName(e));result.append(el(&#39;div&#39;,&#39;Результат не подтверждён&#39;,&#39;small&#39;));
+        cell(tr,shellCommandName(e));
         const process=cell(tr,e.process || (e.processId?&#39;&#39;:&#39;—&#39;),&#39;mono&#39;);
         if(e.processId)process.append(el(&#39;div&#39;,&#39;PID &#39;+e.processId,&#39;small&#39;));
         body.append(tr);
@@ -9510,7 +9580,7 @@ function drawFiles(){
     const hits=entries.filter(e=&gt;visibleEvent(e,v));
     const body=$(&#39;files&#39;).tBodies[0];body.textContent=&#39;&#39;;
     for(const e of paged(hits,&#39;file&#39;)){
-        const tr=el(&#39;tr&#39;);cell(tr,formatTime(e.time),&#39;time&#39;);cell(tr,e.account||&#39;—&#39;);
+        const tr=el(&#39;tr&#39;);cell(tr,formatTime(e.time),&#39;time&#39;);cell(tr,e.account||&#39;Не определена&#39;);
         const action=cell(tr,e.toUsb?&#39;&#39;:e.action||&#39;—&#39;);
         for(const t of e.toUsb||[]){
             const local=t.localPath,slash=local.lastIndexOf(&#39;\\&#39;);

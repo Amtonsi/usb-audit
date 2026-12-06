@@ -33,5 +33,15 @@ $one=$method.Invoke($observer,@($pair.PSObject.BaseObject))
 if($one.Account -cne 'LAB\Operator' -or $one.Access -ne 'write' -or $one.Records[0] -ne 83){throw 'A valid event did not supply identity and evidence'}
 AddRef 42 $pair.SourceNt ($pair.ReadTicks-1500) 1 84 'S-1-5-33' 'LAB\Other'
 if($method.Invoke($observer,@($pair.PSObject.BaseObject)).Account){throw 'A conflict supplied an identity'}
+$pair.ProcessId=$PID
+$pair.ReadTicks=[DateTime]::UtcNow.Ticks
+$pair.WriteTicks=$pair.ReadTicks
+$owner=$method.Invoke($observer,@($pair.PSObject.BaseObject))
+if($owner.AccountSource -ne 'processToken' -or $owner.ActorSid -ne [Security.Principal.WindowsIdentity]::GetCurrent().User.Value){
+ throw 'The current PID must supply its process token SID'
+}
+$pair.ReadTicks=100000000
+$pair.WriteTicks=105000000
+if($method.Invoke($observer,@($pair.PSObject.BaseObject)).Account){throw 'The reused PID supplied a newer process identity'}
 'PASS: unrelated evidence, matched write, conflicting accounts'
 

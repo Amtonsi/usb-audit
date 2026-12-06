@@ -45,6 +45,7 @@ struct Trace {
     actor_sid: Option<String>,
     account_records: Option<Vec<i64>>,
     account_access: Option<String>,
+    account_source: Option<String>,
 }
 fn mounted(path: &str, aliases: impl Iterator<Item = (String, String)>) -> Option<String> {
     let input = path.to_ascii_lowercase();
@@ -84,7 +85,7 @@ impl Frame {
             Some(json!({"type":if shell{"shellCommand"}else{"transfer"},"uid":uuid::Uuid::new_v4().to_string(),
                 "session":owner.id,"deviceId":owner.device.device_id,"time":e.time,"direction":direction,"localPath":local,
                 "sourcePath":source,"destination":target,"path":usb,"processId":e.pid,"operation":e.operation,
-                "account":e.account,"actorSid":e.actor_sid,"accountRecordIds":e.account_records,"accountAccess":e.account_access,
+                "account":e.account,"actorSid":e.actor_sid,"accountRecordIds":e.account_records,"accountAccess":e.account_access,"accountSource":e.account_source,
                 "source":if shell{"Shell-Core ETW 18905"}else if e.security_read_id>0 {"auditedReadPairedWrite"}else if e.security_write_id>0 && !e.kernel_write {"kernelReadSecurityWrite"}else{"kernelFileEtw"},
                 "evidence":if shell{"shellOutcomeUnknown"}else if e.security_read_id>0 {"pairedAccess"}else{"pairedKernelAccess"},"sourceRecordId":(e.security_read_id>0).then_some(e.security_read_id),"logEpoch":s.epoch,"destinationRecordId":(e.security_write_id>0).then_some(e.security_write_id),"windowsEvent":if e.security_read_id>0 || e.security_write_id>0 {Some(json!({"channel":"Security","provider":"Microsoft-Windows-Security-Auditing","eventId":4663,"recordId":e.security_read_id.max(e.security_write_id),"epoch":s.epoch}))}else{None}}))
         }).collect()

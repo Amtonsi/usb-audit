@@ -37,8 +37,7 @@ class Reader : Form {
         string folder=Registry.GetValue(Registration,"InstallDir",null) as string;
         if(String.IsNullOrEmpty(folder) ||
             !String.Equals(folder,Path.GetDirectoryName(Application.ExecutablePath),StringComparison.OrdinalIgnoreCase))return null;
-        string script=Path.Combine(folder,"USB-Audit-Archive.ps1");
-        return File.Exists(script)?script:null;
+        return Path.Combine(folder,"USB-Audit-Archive.ps1");
     }
     static bool CanManageArchives(){
         using(var identity=WindowsIdentity.GetCurrent()){
@@ -48,7 +47,7 @@ class Reader : Form {
     }
     bool CanManageReport(){
         string data=Registry.GetValue(Registration,"DataDir",null) as string;
-        return CanManageArchives() && !String.IsNullOrEmpty(data) &&
+        return RegisteredScript()!=null && Registry.GetValue(Registration,"ManagerSid",null) is string && !String.IsNullOrEmpty(data) &&
             String.Equals(Path.GetFullPath(report),Path.Combine(data,@"Reports\USB-Audit.html"),StringComparison.OrdinalIgnoreCase);
     }
     static string ArchiveName(string source){
@@ -78,6 +77,7 @@ class Reader : Form {
         if(!CanManageArchives() || !new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))
             throw new UnauthorizedAccessException("Управление архивами требует прав администратора, выбранного при установке.");
         string script=RegisteredScript();
+        if(!File.Exists(script))throw new FileNotFoundException("Компонент управления архивами отсутствует. Переустановите USB-Audit.");
         string action=source==null?"Archive":"DeleteArchive -ArchiveName \""+ArchiveName("Archive/"+source)+"\"";
         string shell=Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe");
         var info=new ProcessStartInfo(shell,"-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \""+script+"\" -ManageFromReader -Action "+action){

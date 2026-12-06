@@ -1,5 +1,7 @@
 using System;
 using System.Linq;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
 using System.Collections.Generic;
 
 // Both directions consume the same ETW session. Ambiguous candidates stay unpaired.
@@ -27,7 +29,7 @@ public sealed class UsbRustObserver : IDisposable {
     }
     public sealed class Observation {
         public UsbAuditTransferMatcher.Pair Pair;
-        public string Account, ActorSid, Access;
+        public string Account, ActorSid, Access, AccountSource;
         public long[] Records;
     }
     readonly List<AuditRef> audited = new List<AuditRef>();
@@ -61,7 +63,11 @@ public sealed class UsbRustObserver : IDisposable {
         var candidates=audited.Where(e=>e.ProcessId==pair.ProcessId && (
             MatchesAccess(e,pair.SourceNt,pair.ReadTicks,1,pair.SecurityReadId) ||
             MatchesAccess(e,pair.DestinationNt,pair.WriteTicks,6,pair.SecurityWriteId))).ToArray();
-        if(candidates.Length==0 || candidates.Any(e=>String.IsNullOrWhiteSpace(e.ActorSid) ||
+        if(candidates.Length==0){
+            ResolveProcessOwner(result);
+            return result;
+        }
+        if(candidates.Any(e=>String.IsNullOrWhiteSpace(e.ActorSid) ||
             String.IsNullOrWhiteSpace(e.Account))) return result;
         var identity=candidates[0];
         if(candidates.Any(e=>!String.Equals(e.ActorSid,identity.ActorSid,StringComparison.OrdinalIgnoreCase)))
@@ -74,6 +80,39 @@ public sealed class UsbRustObserver : IDisposable {
         result.Records=candidates.Select(e=>e.Number).Distinct().OrderBy(n=>n).ToArray();
         return result;
     }
+    [DllImport("kernel32.dll")]
+    static extern IntPtr OpenProcess(uint access, bool inherit, int processId);
+    [DllImport("kernel32.dll")]
+    static extern bool GetProcessTimes(IntPtr process, out long creation, out long exit, out long kernel, out long user);
+    [DllImport("advapi32.dll")]
+    static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+    [DllImport("kernel32.dll")]
+    static extern bool CloseHandle(IntPtr handle);
+
+    static void ResolveProcessOwner(Observation result){
+        var pair=result.Pair;
+        var process=OpenProcess(0x1000,false,pair.ProcessId); // PROCESS_QUERY_LIMITED_INFORMATION
+        if(process==IntPtr.Zero)return;
+        try {
+            long creation, exit, kernel, user;
+            // Check the creation time and read the token through the same handle.
+            if(!GetProcessTimes(process,out creation,out exit,out kernel,out user) ||
+                creation<=0 || DateTime.FromFileTimeUtc(creation).Ticks>Math.Min(pair.ReadTicks,pair.WriteTicks) ||
+                (exit>0 && DateTime.FromFileTimeUtc(exit).Ticks<Math.Max(pair.ReadTicks,pair.WriteTicks)))return;
+            IntPtr token;
+            if(!OpenProcessToken(process,0x0008,out token))return; // TOKEN_QUERY
+            try {
+                using(var identity=new WindowsIdentity(token)){
+                    if(identity.User==null)return;
+                    result.ActorSid=identity.User.Value;
+                    try {result.Account=identity.Name;}
+                    catch(IdentityNotMappedException){result.Account=result.ActorSid;}
+                    result.AccountSource="processToken";
+                }
+            } finally {CloseHandle(token);}
+        } finally {CloseHandle(process);}
+    }
+
     static bool MatchesAccess(AuditRef entry,string path,long ticks,int mask,long recordId) {
         return (entry.Mask&mask)!=0 && String.Equals(entry.Path,path,StringComparison.OrdinalIgnoreCase) &&
             (entry.Number==recordId || Math.Abs(entry.Ticks-ticks)<=TimeSpan.TicksPerSecond);

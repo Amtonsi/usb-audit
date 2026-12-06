@@ -82,8 +82,8 @@ try{
               $('files').textContent.includes('C:\\Папка') && !$('files').textContent.includes('Совпали события чтения'),'Команда видна при утраченном начале сеанса');
         const cmd=$('shell-commands').tBodies[0].rows[0];
         check(rows('shell-commands')===1 && cmd.cells[1].textContent==='H:\\частный.txt' &&
-              cmd.cells[2].textContent==='C:\\Private\\частный.txt' && cmd.cells[3].textContent.includes('Результат не подтверждён'),
-              'Непроверенный результат в отдельной строке с исходником и назначением');
+              cmd.cells[2].textContent==='C:\\Private\\частный.txt' && cmd.cells[3].textContent==='Команда «Переместить»',
+              'Название команды в строке с исходником и назначением');
         check($('total-files').textContent==='1' && $('transfer-caption').textContent==='2 из 2','Команды исключены из итогов');
         find('Private');check(rows('shell-commands')===1 && !$('command-results').hidden && rows('files')===0 &&
               rows('transfers')===0 && rows('devices')===1 && $('empty-transfers').textContent.includes('Команды Проводника'),'Поиск по недоступному назначению');
@@ -108,10 +108,11 @@ try{
         const ops=[...$('files').tBodies[0].rows];
         check(ops.length===8,'Группировка записи с USB-уведомлениями и повторное создание');
         const removed=ops.find(row=>row.textContent.includes('Удалено с носителя'));
-        check(removed && removed.cells[1].textContent==='—' && removed.cells[4].textContent==='—','Отдельное удаление без вымышленного автора');
+        check(removed && removed.cells[1].textContent==='Не определена' && removed.cells[4].textContent==='—','Отдельное удаление без вымышленного автора');
         const created=ops.find(row=>row.textContent.includes('Копирование на USB из каталога') && row.textContent.includes('Windows Security'));
         check(created && created.textContent.includes('writer.exe') && created.textContent.includes('C:\\Работа\\Сметы') &&
             created.cells[3].textContent.includes('E:\\документ.txt'),'Исходная папка в строке создания по ID записи Windows');
+        check(created.cells[1].textContent==='writer','Запись Windows определяет УЗ строки создания');
         const probable=ops.find(row=>row.textContent.includes('Вероятное копирование на USB') && row.textContent.includes('C:\\План'));
         check(probable && probable.textContent.includes('C:\\План') && !probable.textContent.includes('SHA-256'),'Запись без хеша помечена вероятной');
         check(ops.filter(row=>row.textContent.includes('C:\\Черновики')).length===1,'Повторное создание с другим источником по UID');
@@ -207,7 +208,8 @@ def render(browser, folder, events, scope):
 
 def main():
     legacy = {"type": "connect", "time": "2026-11-23T08:00:00Z", "session": "old", "deviceId": "USB-DEMO"}
-    current = dict(legacy, session="new", time="2026-11-24T08:00:00Z")
+    current = dict(legacy, session="new", time="2026-11-24T08:00:00Z",
+                   volumes=[dict(letter="E:", paths=[r"\Device\HarddiskVolume55"])])
     read = dict(legacy, type="file", action="Только чтение", accessMask="0x1", path=r"E:\old.txt")
     transfer = dict(current, type="transfer", evidence="matchingContent", sha256="a" * 64,
                     path=r"E:\отчёт.txt", destination=r"C:\получено\<img>.txt", sourceRecordId=11,
@@ -229,7 +231,7 @@ def main():
                     path=r"E:\документ.txt", time=f"2026-11-24T08:01:{second:02}Z", **fields)
     file_changes = [
         notification("created", 0), notification("changed", 0),
-        dict(current, type="file", accessMask="0x2", path=r"E:\документ.txt",
+        dict(current, type="file", accessMask="0x2", path=r"\Device\HarddiskVolume55\документ.txt",
              account="writer", process="writer.exe", logEpoch="sample", recordId=101, time="2026-11-24T08:01:00Z"),
         notification("deleted", 3), notification("created", 4, uid="recreated"),
         dict(notification("renamed", 10), path=r"E:\имя-после.txt", oldPath=r"E:\имя-до.txt"),
