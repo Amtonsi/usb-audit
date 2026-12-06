@@ -36,7 +36,7 @@ code,pre{font: .88rem/1.45 Consolas,"Courier New",monospace}pre{padding:1rem;bac
 <body>
 <header class="top"><strong>USB-Audit</strong><nav aria-label="Навигация"><a href="#contents">Содержание</a><a href="#install">Установка</a><a href="#listing">Листинг</a><a href="https://github.com/Amtonsi">GitHub</a></nav></header>
 <main>
-<section class="cover" aria-labelledby="cover-title"><div class="cover-frame"><div class="cover-mark" aria-hidden="true">USB</div><div class="cover-title"><div class="edition-label">Windows 10 и 11 x64</div><h1 id="cover-title">USB-Audit</h1><p>Руководство и исходный код</p><p>2.0.1 · Amtonsi</p></div></div></section>
+<section class="cover" aria-labelledby="cover-title"><div class="cover-frame"><div class="cover-mark" aria-hidden="true">USB</div><div class="cover-title"><div class="edition-label">Windows 10 и 11 x64</div><h1 id="cover-title">USB-Audit</h1><p>Руководство и исходный код</p><p>2.0.2 · Amtonsi</p></div></div></section>
 <section id="contents" class="contents"><div class="contents-inner"><h2>Содержание</h2><nav aria-label="Главы"><ol>
 <li><a href="#architecture"><span>01</span>Назначение, Rust и алгоритм</a></li><li><a href="#install"><span>02</span>Установка и первый запуск</a></li>
 <li><a href="#report"><span>03</span>Журнал и файловые операции</a></li><li><a href="#tests"><span>04</span>Тестирование и диагностика</a></li>
@@ -97,12 +97,12 @@ code,pre{font: .88rem/1.45 Consolas,"Courier New",monospace}pre{padding:1rem;bac
 .\Manage-Service.ps1 -Action ReportArchive -ArchiveName "&lt;имя архива&gt;" -Path C:\Test\archive.html</code></pre>
 </div></section>
 
-<section class="chapter" id="remove"><header class="chapter-head"><small>Глава 06</small><h2>Удаление и повторная установка</h2></header><div class="body"><ol>
+<section class="chapter" id="remove"><header class="chapter-head"><small>Глава 06</small><h2>Удаление и повторная установка</h2></header><div class="body"><p>На другом компьютере используйте исправленный <code>USB-Audit-Installer.exe</code>. Для завершения прерванного удаления запустите его повторно и нажмите «Удалить ПО». Мастер восстанавливает сохранённую политику аудита до удаления службы и программы. База, отчёт и папка архивов остаются на компьютере. <a href="#UA-20">Протокол проверки удаления</a>.</p><ol>
 <li>Закройте окно журнала, запустите тот же EXE и нажмите «Удалить ПО».</li>
-<li>Подтвердите действие учётной записью администратора, выбранной при установке.</li>
-<li>Мастер удалит службу, программные файлы и относящийся к этой установке ярлык текущего пользователя. База и архивы останутся в прежней папке данных. Настройки аудита, внесённые мастером, возвращаются к прежним значениям, если эти настройки не менялись после установки.</li>
+<li>Подтвердите запрос Windows. Мастер покажет найденные установки, их версии и папки. Если установлены 1.x и 2.x, выберите одну строку. Для Rust-версии с назначенным ответственным используйте его учётную запись администратора.</li>
+<li>Для 1.x мастер удалит задания планировщика и программные файлы. Для 2.x мастер удалит службу, программные файлы и ярлык этой установки. Журналы и архивы останутся в своих папках. Мастер восстанавливает настройки аудита, сохранённые при установке 2.x.</li>
 <li>Чтобы назначить другого ответственного, удалите программу через прежнего ответственного и установите заново.</li></ol>
-<div class="note">При удалении сборки, выпущенной до сохранения SID ответственного, достаточно локального администратора. Системные полномочия администраторов на уровне Windows сохраняются.</div></div></section>
+<div class="note">При удалении сборки, выпущенной до сохранения SID ответственного, достаточно локального администратора. Точный номер версии определяется по контрольным суммам файлов. Для сборок без совпадения мастер показывает семейство и путь установки. Одновременно удаляется выбранная установка.</div></div></section>
 
 <section class="chapter" id="build"><header class="chapter-head"><small>Глава 07</small><h2>Сборка из исходников</h2></header><div class="body">
 <p>Понадобятся Rust для Windows x64, средства сборки MSVC и Windows PowerShell. Выполните команды из корня проекта. Мастер встраивает службу, просмотрщик, сценарий и HTML-руководство в один файл.</p>

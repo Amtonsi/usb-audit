@@ -151,7 +151,8 @@ fn collect(root: &Path, stop: mpsc::Receiver<()>, ready: impl FnOnce() -> Result
             ) {
                 Ok(()) => dirty = false,
                 Err(error) => {
-                    fs::write(root.join("Runtime/report-error.txt"), format!("{error:#}"))?;
+                    // A failure to write diagnostics must not interrupt event collection.
+                    let _ = fs::write(root.join("Runtime/report-error.txt"), format!("{error:#}"));
                 }
             }
         }

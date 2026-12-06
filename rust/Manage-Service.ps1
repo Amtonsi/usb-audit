@@ -1,7 +1,7 @@
 ﻿#requires -Version 5.1
 #requires -RunAsAdministrator
 [CmdletBinding()]
-param([ValidateSet('Install','Remove','Archive','DeleteArchive','Export','ReportActive','ReportArchive','Import')][string]$Action='Install',
+param([ValidateSet('Install','Detect','Remove','RemoveLegacy','Archive','DeleteArchive','Export','ReportActive','ReportArchive','Import')][string]$Action='Install',
       [string]$Binary,[string]$InstallDir,[switch]$DesktopShortcut,[switch]$ConfigureWindowsAudit,
       [string]$ReportReader,[string]$ManagerAccount,[string[]]$DestinationFolder,[string]$Path,[string]$ArchiveName,[switch]$ReportUsbSetupStatus)
 $ErrorActionPreference='Stop'
@@ -84,13 +84,26 @@ function Set-WindowsAuditSetting([string]$Id,[int]$Setting) {
         throw "Windows не подтвердила настройку аудита {$Id}. Проверьте действующую политику АРМ."
     }
 }
+function Read-ManagedAuditChanges([string]$Saved) {
+    # Windows PowerShell 5.1 can emit the whole JSON array as one pipeline object.
+    $parsed=ConvertFrom-Json -InputObject $Saved
+    $entries=@($parsed)
+    $ids=@{}
+    foreach($entry in $entries){
+        if($entry.Id -isnot [string] -or !$auditCategories.Contains($entry.Id) -or $ids.ContainsKey($entry.Id) -or
+            ($entry.Before -isnot [int] -and $entry.Before -isnot [long]) -or $entry.Before -notin 0,1,2,3 -or
+            ($entry.Applied -isnot [int] -and $entry.Applied -isnot [long]) -or $entry.Applied -notin 0,1,2,3){
+            throw 'Параметры сохранённой политики аудита имеют неверный формат.'
+        }
+        $ids[$entry.Id]=$true
+    }
+    $entries
+}
 function Restore-ManagedAuditPolicy([string]$RegistryKey) {
     $saved=(Get-ItemProperty -LiteralPath $RegistryKey -ErrorAction SilentlyContinue).WindowsAuditChanges
     if(!$saved){return}
-    foreach($entry in @($saved | ConvertFrom-Json)){
-        if(!$auditCategories.Contains($entry.Id) -or [int]$entry.Before -notin 0,1,2,3 -or [int]$entry.Applied -notin 0,1,2,3){
-            throw 'Параметры сохранённой политики аудита имеют неверный формат.'
-        }
+    $entries=@(Read-ManagedAuditChanges $saved)
+    foreach($entry in $entries){
         $current=Get-WindowsAuditSetting $entry.Id
         if($current -eq [int]$entry.Applied){
             Set-WindowsAuditSetting $entry.Id ([int]$entry.Before)
@@ -102,7 +115,7 @@ function Restore-ManagedAuditPolicy([string]$RegistryKey) {
 }
 function Enable-ManagedAuditPolicy([string]$RegistryKey) {
     $saved=(Get-ItemProperty -LiteralPath $RegistryKey -ErrorAction SilentlyContinue).WindowsAuditChanges
-    $managed=@(if($saved){$saved | ConvertFrom-Json})
+    $managed=@(if($saved){Read-ManagedAuditChanges $saved})
     foreach($id in $auditCategories.Keys){
         $before=Get-WindowsAuditSetting $id
         $applied=$before -bor $auditCategories[$id]
@@ -162,25 +175,24 @@ function Restore-ManagedWindowsAudit([string]$RegistryKey,[switch]$InstallFailed
     $saved=(Get-ItemProperty -LiteralPath $RegistryKey -ErrorAction SilentlyContinue).WindowsUsbAuditChange
     # Capture ownership before restoring subcategories, which can change the storage value.
     $restoreUsb=$saved -and ($InstallFailed -or (Test-ManagedUsbAuditEnabled))
-    try {Restore-ManagedAuditPolicy $RegistryKey} finally {
-        if($saved){
-            if($restoreUsb){
-                $change=$saved | ConvertFrom-Json
-                if($change.ValueExisted){
-                    if(!(Test-Path -LiteralPath $storageAuditKey)){[void](New-Item -Path $storageAuditKey -Force)}
-                    [void](New-ItemProperty -LiteralPath $storageAuditKey -Name $storageAuditValue -Value ([int]$change.Before) -PropertyType DWord -Force)
-                } else {
-                    $storage=Get-Item -LiteralPath $storageAuditKey -ErrorAction SilentlyContinue
-                    if($storage -and $storageAuditValue -in $storage.GetValueNames()){
-                        Remove-ItemProperty -LiteralPath $storageAuditKey -Name $storageAuditValue
-                    }
-                    if($storage -and !$change.KeyExisted -and $storage.ValueCount -eq 0 -and $storage.SubKeyCount -eq 0){
-                        Remove-Item -LiteralPath $storageAuditKey
-                    }
+    Restore-ManagedAuditPolicy $RegistryKey
+    if($saved){
+        if($restoreUsb){
+            $change=$saved | ConvertFrom-Json
+            if($change.ValueExisted){
+                if(!(Test-Path -LiteralPath $storageAuditKey)){[void](New-Item -Path $storageAuditKey -Force)}
+                [void](New-ItemProperty -LiteralPath $storageAuditKey -Name $storageAuditValue -Value ([int]$change.Before) -PropertyType DWord -Force)
+            } else {
+                $storage=Get-Item -LiteralPath $storageAuditKey -ErrorAction SilentlyContinue
+                if($storage -and $storageAuditValue -in $storage.GetValueNames()){
+                    Remove-ItemProperty -LiteralPath $storageAuditKey -Name $storageAuditValue
+                }
+                if($storage -and !$change.KeyExisted -and $storage.ValueCount -eq 0 -and $storage.SubKeyCount -eq 0){
+                    Remove-Item -LiteralPath $storageAuditKey
                 }
             }
-            Remove-ItemProperty -LiteralPath $RegistryKey -Name WindowsUsbAuditChange
         }
+        Remove-ItemProperty -LiteralPath $RegistryKey -Name WindowsUsbAuditChange
     }
 }
 
@@ -204,7 +216,8 @@ function Test-UpdatedUsbReport([string]$ReportPath, [datetime]$PreviousWriteTime
 }
 
 # Read-only OS probes distinguish missing USB passthrough from missing audit policy.
-function Get-UsbSetupStatus([bool]$ConfigureAudit, [bool]$HotPlugChanged) {
+function Get-UsbSetupStatus([bool]$ConfigureAudit, [bool]$AuditChanged) {
+    $mounts=@()
     $messages=[Collections.Generic.List[string]]::new()
     try {
         $storageNamespace='root/Microsoft/Windows/Storage'
@@ -224,7 +237,6 @@ function Get-UsbSetupStatus([bool]$ConfigureAudit, [bool]$HotPlugChanged) {
             }
         } else {
             $online=@($usb | Where-Object {!$_.IsOffline -and $_.PartitionStyle -ne 0} | ForEach-Object Number)
-            $mounts=@()
             if($online.Count){
                 $mounts=@(Get-CimInstance -Namespace $storageNamespace -ClassName MSFT_Partition -Property DiskNumber,AccessPaths -OperationTimeoutSec 5 |
                     Where-Object {$_.DiskNumber -in $online -and $_.AccessPaths.Count -gt 0})
@@ -247,8 +259,8 @@ function Get-UsbSetupStatus([bool]$ConfigureAudit, [bool]$HotPlugChanged) {
             } else {
                 $messages.Add('Для регистрации файловых операций включите аудит сменных носителей. Мастер сохранил системную политику, поскольку настройка аудита была отключена.')
             }
-        } elseif($usb.Count -and $HotPlugChanged -and $needsHotPlug) {
-            $messages.Add('Аудит настроен. Переподключите уже смонтированный СНИ и проверьте, появилась ли операция с тестовым файлом. Если настройка ещё не вступила в силу, перезагрузите Windows.')
+        } elseif($mounts.Count -and $AuditChanged) {
+            $messages.Add('Аудит настроен. Безопасно извлеките и переподключите уже смонтированный СНИ и проверьте, появилась ли операция с тестовым файлом. Если настройка ещё не вступила в силу, перезагрузите Windows.')
         } else {
             $messages.Add('Параметры аудита USB проверены. Запись файловой операции можно подтвердить контрольным действием с тестовым файлом после подключения.')
         }
@@ -256,6 +268,62 @@ function Get-UsbSetupStatus([bool]$ConfigureAudit, [bool]$HotPlugChanged) {
         $messages.Add('Windows не предоставила сведения о параметрах аудита USB.')
     }
     $messages -join [Environment]::NewLine
+}
+
+function Get-NormalizedScriptHash([string]$File) {
+    $lf=[string][char]10
+    $text=[IO.File]::ReadAllText($File).Replace(([char]13+$lf),$lf)
+    $bytes=[Text.Encoding]::UTF8.GetBytes($text)
+    $stream=[IO.MemoryStream]::new($bytes)
+    try{(Get-FileHash -InputStream $stream -Algorithm SHA256).Hash.ToLowerInvariant()}finally{$stream.Dispose()}
+}
+function Get-InstalledVersions($Config,[string]$DefaultRust,[string]$DefaultLegacy) {
+    $catalog=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Installed-Releases.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    $rustPath=if($Config.InstallDir){$Config.InstallDir}else{$DefaultRust}
+    $rustBinary=Join-Path $rustPath 'usb-audit.exe'
+    $registeredService=Get-Service UsbAuditRust -ErrorAction SilentlyContinue
+    if($Config.InstallDir -or $registeredService -or [IO.File]::Exists($rustBinary)){
+        $version=$null
+        if([IO.File]::Exists($rustBinary)){
+            try{
+                Assert-ProtectedPath $rustBinary
+                $hash=(Get-FileHash -LiteralPath $rustBinary -Algorithm SHA256).Hash.ToLowerInvariant()
+                $version=$catalog.rust.$hash
+            } catch {
+                # The path must still pass the full safety checks before uninstall.
+            }
+        }
+        [pscustomobject]@{Family='rust';Version=$version;Path=$rustPath;Partial=(!$registeredService -or ![IO.File]::Exists($rustBinary))}
+    }
+    $legacyMarker=Join-Path $DefaultLegacy 'installation.json'
+    $legacyCollector=Join-Path $DefaultLegacy 'Collector.ps1'
+    $legacyTask=Get-ScheduledTask -TaskName LocalUsbAuditCollector,LocalUsbAuditMaintenance -TaskPath '\' -ErrorAction SilentlyContinue
+    if([IO.File]::Exists($legacyMarker) -or [IO.File]::Exists($legacyCollector) -or $legacyTask){
+        $version=$null
+        if([IO.File]::Exists($legacyCollector)){
+            try{
+                Assert-ProtectedPath $legacyCollector
+                $hash=Get-NormalizedScriptHash $legacyCollector
+                $candidates=@($catalog.legacy | Where-Object collector -eq $hash)
+                if($candidates.Count -gt 1){
+                    $viewer=Join-Path $DefaultLegacy 'viewer.html'
+                    Assert-ProtectedPath $viewer
+                    $viewerHash=Get-NormalizedScriptHash $viewer
+                    $candidates=@($candidates | Where-Object viewer -eq $viewerHash)
+                }
+                if($candidates.Count -gt 1){
+                    $archiveScript=Join-Path $DefaultLegacy 'ArchiveAudit.ps1'
+                    Assert-ProtectedPath $archiveScript
+                    $archiveHash=Get-NormalizedScriptHash $archiveScript
+                    $candidates=@($candidates | Where-Object archive -eq $archiveHash)
+                }
+                if($candidates.Count -eq 1){$version=$candidates[0].version}
+            } catch {
+                # An unreadable or modified installation remains identifiable by its registration.
+            }
+        }
+        [pscustomobject]@{Family='legacy';Version=$version;Path=$DefaultLegacy;Partial=(![IO.File]::Exists($legacyMarker) -or !$legacyTask)}
+    }
 }
 
 $mutex=[Threading.Mutex]::new($false,'Global\UsbAuditRustMaintenance')
@@ -266,6 +334,18 @@ try {
     $legacy=Join-Path $pf 'USB-Audit-Rust'
     $key='HKLM:\SOFTWARE\UsbAuditRustSetup'
     $config=Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue
+    if($Action -eq 'Detect'){
+        $versions=@(Get-InstalledVersions $config $legacy (Join-Path $pf 'LocalUsbAudit'))
+        $text=ConvertTo-Json -InputObject $versions -Compress
+        [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($text))
+        return
+    }
+    if($Action -eq 'RemoveLegacy'){
+        $uninstaller=Join-Path $PSScriptRoot 'Uninstall-UsbAudit.ps1'
+        if(![IO.File]::Exists($uninstaller)){$uninstaller=Join-Path (Split-Path $PSScriptRoot -Parent) 'tools\Uninstall-UsbAudit.ps1'}
+        & $uninstaller
+        return
+    }
     $base=if($config.InstallDir){$config.InstallDir}elseif($InstallDir){[IO.Path]::GetFullPath($InstallDir).TrimEnd('\')}else{$legacy}
     $data=if($config.DataDir){$config.DataDir}elseif(Test-Path -LiteralPath (Join-Path $legacy 'Data')){Join-Path $legacy 'Data'}else{Join-Path $base 'Data'}
     Assert-ProtectedPath $base
@@ -311,8 +391,9 @@ try {
     if ($Action -eq 'Remove') {
         $viewerPath=Join-Path $base 'USB-Audit-Reader.exe'
         if(Get-Process -Name 'USB-Audit-Reader' -ErrorAction SilentlyContinue | Where-Object {$_.Path -eq $viewerPath}){throw 'Закройте окно просмотра USB-Audit и повторите удаление.'}
+        if ($service -and $service.PathName -cne $image) { throw 'Путь службы отличается от ожидаемого.' }
+        Restore-ManagedWindowsAudit $key
         if ($service) {
-            if ($service.PathName -cne $image) { throw 'Путь службы отличается от ожидаемого.' }
             Stop-Service $name
             & "$env:SystemRoot\System32\sc.exe" delete $name
             if ($LASTEXITCODE) { throw "sc delete: $LASTEXITCODE" }
@@ -327,7 +408,6 @@ try {
             $file=Join-Path $base $leaf
             if(Test-Path -LiteralPath $file){Remove-Item -LiteralPath $file}
         }
-        Restore-ManagedWindowsAudit $key
         if($config.InstallDir){Remove-ItemProperty -LiteralPath $key -Name InstallDir}
         if($config.ManagerSid){Remove-ItemProperty -LiteralPath $key -Name ManagerSid}
         return
@@ -361,8 +441,10 @@ try {
         })
     }
     $usbAuditBaseline=$null
+    $removableAuditWasEnabled=$false
     if($ConfigureWindowsAudit){
         $usbAuditBaseline=Read-WindowsUsbAudit
+        $removableAuditWasEnabled=[bool]((Get-WindowsAuditSetting '0cce9245-69ae-11d9-bed3-505054503030') -band 1)
         if($usbAuditBaseline.ValueExisted -and !$usbAuditBaseline.Dword){
             throw 'HotPlugSecureOpen имеет неожиданный тип. Проверьте параметры Windows или снимите галочку настройки аудита.'
         }
@@ -458,8 +540,8 @@ try {
         if($ConfigureWindowsAudit){Restore-ManagedWindowsAudit $key -InstallFailed}
         throw
     }
-    $hotPlugChanged=$ConfigureWindowsAudit -and (!$usbAuditBaseline.Dword -or $usbAuditBaseline.Before -ne 1)
-    $usbStatus=Get-UsbSetupStatus ([bool]$ConfigureWindowsAudit) $hotPlugChanged
+    $auditChanged=$ConfigureWindowsAudit -and (!$removableAuditWasEnabled -or !$usbAuditBaseline.Dword -or $usbAuditBaseline.Before -ne 1)
+    $usbStatus=Get-UsbSetupStatus ([bool]$ConfigureWindowsAudit) $auditChanged
     $reportWait=[Diagnostics.Stopwatch]::StartNew()
     while(!(Test-UpdatedUsbReport $reportPath $previousReportWrite) -and $reportWait.Elapsed.TotalSeconds -lt 20){
         Start-Sleep -Milliseconds 400

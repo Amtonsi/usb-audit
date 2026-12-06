@@ -10,6 +10,7 @@ using System.Text.RegularExpressions;
 using System.Security.Principal;
 using Microsoft.Win32;
 using System.Windows.Forms;
+using System.Web.Script.Serialization;
 
 class Setup {
     static void Extract(string name,string folder) {
@@ -123,7 +124,7 @@ class Setup {
 
     // Elevated maintenance leaves the interactive user's Desktop shortcut in their own profile.
     static System.Threading.Tasks.Task<bool> RunElevated(bool deleting,string path,string account,string manager,bool windowsAudit) {
-        return RunElevatedCommand(deleting ? "--remove-service" : "--install-service "+Quote(path)+" "+Quote(account)+" "+Quote(manager)+(windowsAudit?" audit-on":" audit-off")+" --show-usb-status");
+        return RunElevatedCommand(deleting ? "--remove-installed" : "--install-service "+Quote(path)+" "+Quote(account)+" "+Quote(manager)+(windowsAudit?" audit-on":" audit-off")+" --show-usb-status");
     }
 
     static async System.Threading.Tasks.Task<bool> RunElevatedCommand(string arguments) {
@@ -134,17 +135,19 @@ class Setup {
         }
     }
 
-    static void ManageService(bool deleting,string path,string account,string manager,string archive=null,bool windowsAudit=false,bool showUsbStatus=false) {
+    static string ManageService(bool deleting,string path,string account,string manager,string archive=null,bool windowsAudit=false,bool showUsbStatus=false,string maintenance=null) {
         if (!new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))
             throw new InvalidOperationException("Для управления службой требуются права администратора.");
         string dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"UsbAudit-Setup-"+Guid.NewGuid().ToString("N"));
-        string[] resources={"Manage-Service.ps1","usb-audit.exe","USB-Audit-Reader.exe","USB-Audit-Guide.html"};
+        string[] resources={"Manage-Service.ps1","usb-audit.exe","USB-Audit-Reader.exe","USB-Audit-Guide.html","Installed-Releases.json","Uninstall-UsbAudit.ps1"};
         Directory.CreateDirectory(dir);
         try {
             foreach(var name in resources) Extract(name,dir);
             string ps=Path.Combine(Environment.SystemDirectory,@"WindowsPowerShell\v1.0\powershell.exe");
             string command="-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "+Quote(Path.Combine(dir,"Manage-Service.ps1"));
-            if(archive!=null) {
+            if(maintenance!=null) {
+                command+=" -Action "+maintenance;
+            } else if(archive!=null) {
                 command+=" -Action DeleteArchive -ArchiveName "+Quote(archive);
             } else if(deleting) {
                 command+=" -Action Remove";
@@ -176,10 +179,56 @@ class Setup {
                         }
                     }
                 }
+                return output;
             }
         } finally {
             foreach(var name in resources) File.Delete(Path.Combine(dir,name));
             Directory.Delete(dir);
+        }
+    }
+
+    public sealed class Installation {
+        public string Family { get; set; }
+        public string Version { get; set; }
+        public string Path { get; set; }
+        public bool Partial { get; set; }
+
+        public override string ToString() {
+            string edition=Family=="rust"?"2.x (служба)":"1.x (планировщик)";
+            string label=String.IsNullOrEmpty(Version)?edition+", точная версия неизвестна":Version+" · "+edition;
+            return label+(Partial?" · незавершённая установка":"")+Environment.NewLine+Path;
+        }
+    }
+
+    static string DetectInstallations() {
+        string output=ManageService(false,"","","",maintenance:"Detect").Trim();
+        return Encoding.UTF8.GetString(Convert.FromBase64String(output));
+    }
+
+    static bool RemoveInstalled() {
+        var entries=new JavaScriptSerializer().Deserialize<Installation[]>(DetectInstallations());
+        if(entries.Length==0) {
+            MessageBox.Show("Установленные версии USB-Audit не найдены.","USB-Audit");
+            return false;
+        }
+        using(var dialog=new Form {Text="USB-Audit — удаление",ClientSize=new Size(650,246),
+            StartPosition=FormStartPosition.CenterScreen,Font=new Font("Segoe UI",10),MaximizeBox=false,MinimizeBox=false}) {
+            var list=new ListBox {Left=16,Top=48,Width=615,Height=120,AccessibleName="Установленные версии"};
+            foreach(var entry in entries) list.Items.Add(entry.ToString().Replace(Environment.NewLine," · "));
+            list.SelectedIndex=0;
+            var remove=new Button {Left=360,Top=185,Width=132,Height=32,Text="Удалить",DialogResult=DialogResult.OK};
+            var cancel=new Button {Left=505,Top=185,Width=126,Height=32,Text="Отмена",DialogResult=DialogResult.Cancel};
+            dialog.Controls.AddRange(new Control[] {new Label {Left=16,Top=12,Width=615,Height=30,
+                Text="Выберите установленную версию. Журнал и архивы сохранятся."},list,remove,cancel});
+            dialog.CancelButton=cancel;
+            if(dialog.ShowDialog()!=DialogResult.OK)return false;
+            var selected=entries[list.SelectedIndex];
+            switch(selected.Family) {
+                case "legacy": ManageService(false,"","","",maintenance:"RemoveLegacy"); break;
+                case "rust": ManageService(true,"","",""); break;
+                default: throw new InvalidOperationException("Неизвестный тип установки USB-Audit.");
+            }
+            return true;
         }
     }
 
@@ -229,6 +278,12 @@ class Setup {
         if(args.Length!=0) {
             try {
                 if(args.Length==1 && args[0]=="--remove-service") ManageService(true,"","","");
+                else if(args.Length==1 && args[0]=="--remove-legacy") ManageService(false,"","","",maintenance:"RemoveLegacy");
+                else if(args.Length==1 && args[0]=="--detect-installations") Console.WriteLine(DetectInstallations());
+                else if(args.Length==1 && args[0]=="--remove-installed") {
+                    Application.EnableVisualStyles();
+                    return RemoveInstalled()?0:2;
+                }
                 else if(args.Length==1 && args[0]=="--manage-archives") {Application.EnableVisualStyles();ManageArchives();}
                 else if((args.Length==5 || (args.Length==6 && args[5]=="--show-usb-status")) &&
                     args[0]=="--install-service" && (args[4]=="audit-on" || args[4]=="audit-off"))
@@ -281,7 +336,7 @@ class Setup {
             string old=Path.Combine(programFiles,"USB-Audit-Rust");
             bool exists=installed!=null || File.Exists(Path.Combine(old,"usb-audit.exe")) ||
                 Microsoft.Win32.Registry.GetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\UsbAuditRust","ImagePath",null)!=null;
-            install.Visible=!exists; remove.Visible=archives.Visible=exists;
+            install.Visible=!exists; archives.Visible=exists;
             chooseManager.Enabled=manager.Enabled=chooseReader.Enabled=reader.Enabled=browse.Enabled=desktop.Enabled=windowsAudit.Enabled=location.Enabled=!exists;
             if(exists) {
                 location.Text=installed??old;
@@ -296,9 +351,8 @@ class Setup {
             }
         };
         refresh();
-        if(remove.Visible)state.Text="USB-Audit уже установлен. Можно удалить программу и сохранить историю.";
+        if(archives.Visible)state.Text="USB-Audit уже установлен. Можно удалить программу и сохранить историю.";
         Action<bool> run=async deleting=>{
-            if(deleting && MessageBox.Show(f,"Удалить службу, файлы программы и её ярлыки? Журнал и архивы сохранятся.","USB-Audit",MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
             string account=reader.Text.Trim();
             string owner=manager.Text.Trim();
             string destination=location.Text.Trim().TrimEnd('\\');
@@ -337,7 +391,7 @@ class Setup {
                 }
                 serviceChanged=true;
                 if(deleting) {
-                    if(personalLink!=null && IsReaderShortcut(personalLink,target)) File.Delete(personalLink);
+                    if(personalLink!=null && !File.Exists(target) && IsReaderShortcut(personalLink,target)) File.Delete(personalLink);
                     manager.Text=currentAccount;
                     state.Text="Программа удалена. История сохранена. Можно выбрать папку и установить снова.";
                 } else {
