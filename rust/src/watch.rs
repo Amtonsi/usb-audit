@@ -166,7 +166,13 @@ impl Watches {
                     }
                     Ok(events) => {
                         self.failed.remove(&key);
-                        for (action, name) in events {
+                        let mut events=events.into_iter().peekable();
+                        while let Some((mut action, mut name))=events.next() {
+                            let old_name=if action==4 && events.peek().is_some_and(|(next,_)|*next==5){
+                                let (next,new_name)=events.next().unwrap();
+                                action=next;
+                                Some(std::mem::replace(&mut name,new_name))
+                            }else{None};
                             // A rename notification is not a deletion. Preserve the two names as observations.
                             let change = match action {
                                 1 => "created",
@@ -183,9 +189,10 @@ impl Watches {
                                     .unwrap_or(root.trim_end_matches('\\')),
                                 name
                             );
+                            let old_path=old_name.map(|old|format!("{}\\{}",volume.letter.as_deref().unwrap_or(root.trim_end_matches('\\')),old));
                             rows.push(json!({"type":"file","time":now,"timeBasis":"notificationReceived","uid":uuid::Uuid::new_v4().to_string(),
                                 "session":s.id,"deviceId":s.device.device_id,"serial":s.device.serial,"volumeGuid":root,
-                                "source":"volumeWatcher","change":change,"notificationAction":action,"path":path,"windowsEvent":null}));
+                                "source":"volumeWatcher","change":change,"notificationAction":action,"path":path,"oldPath":old_path,"windowsEvent":null}));
                         }
                     }
                 }

@@ -86,6 +86,7 @@ public sealed class UsbAuditTransferMatcher
     readonly Queue<Pair> ready = new Queue<Pair>();
     readonly long[] admission = new long[32768];
     readonly int ignorePid;
+    readonly Action<int,long,string> observeWriter;
     string[] usb = new string[0], local = new string[0];
     int bucketCount;
     bool lost;
@@ -97,8 +98,9 @@ public sealed class UsbAuditTransferMatcher
             .Select(s => s.TrimEnd('\\') + "\\").Distinct(StringComparer.OrdinalIgnoreCase)
             .OrderBy(s => s,StringComparer.OrdinalIgnoreCase).ToArray();
     }
-    public UsbAuditTransferMatcher(string[] usbRoots, string[] fixedRoots, int excludedProcess)
+    public UsbAuditTransferMatcher(string[] usbRoots, string[] fixedRoots, int excludedProcess, Action<int,long,string> observeWriter = null)
     {
+        this.observeWriter=observeWriter;
         ignorePid = excludedProcess;
         UpdateRoots(usbRoots,fixedRoots);
     }
@@ -165,7 +167,7 @@ public sealed class UsbAuditTransferMatcher
                 conflicts++;return;
             }
             if ((id == 16) != file.Usb) return;
-            if (id == 15) reads++; else writes++;
+            if (id == 15) reads++; else {writes++; if(observeWriter!=null)observeWriter(pid,ticks,file.Path);}
             Observe(file,pid,ticks,id==15,0);
         }
     }

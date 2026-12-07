@@ -1,0 +1,15 @@
+{
+  "channel": "Kaspersky Endpoint Security",
+  "provider": "avp",
+  "eventId": 802,
+  "payloadField": 0,
+  "deviceField": "Идентификатор устройства",
+  "requiredLabels": {
+    "Тип события": "Операция с устройством запрещена",
+    "Тип устройства/Тип шины": "Съемные диски",
+    "Результат\\Решение": "Запрещать",
+    "Результат\\Операция": "Чтение"
+  },
+  "rootPathLabel": "Имя файла",
+  "lookbackMinutes": 60
+}

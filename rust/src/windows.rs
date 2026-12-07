@@ -77,6 +77,7 @@ fn collect(root: &Path, stop: mpsc::Receiver<()>, ready: impl FnOnce() -> Result
     let mut hints = Vec::new();
     let mut bridge: Option<crate::bridge::Bridge> = None;
     let mut watches = crate::watch::Watches::default();
+    let mut empty_shell_copies = crate::bridge::EmptyShellCopies::default();
     loop {
         if stop.try_recv().is_ok() {
             break;
@@ -94,6 +95,7 @@ fn collect(root: &Path, stop: mpsc::Receiver<()>, ready: impl FnOnce() -> Result
                 next.inventory_unavailable = false;
                 let mut rows = next.observe(std::mem::take(&mut frame.devices), now);
                 rows.extend(frame.transfers(&next));
+                rows.extend(frame.file_writes(&next));
                 if !frame.warning.is_empty() {
                     rows.push(notice(now, "traceGap", &frame.warning));
                 }
@@ -139,6 +141,7 @@ fn collect(root: &Path, stop: mpsc::Receiver<()>, ready: impl FnOnce() -> Result
         rows.retain(|r| r["type"] != "_localHint");
         let transfers = destinations.update(&next, &rows, now);
         rows.extend(transfers);
+        rows.extend(empty_shell_copies.observe(&rows, now));
         rows.extend(crate::denial::poll(&mut next, &rules));
         store.commit(&next, &rows)?;
         state = next;

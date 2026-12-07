@@ -43,5 +43,20 @@ if($owner.AccountSource -ne 'processToken' -or $owner.ActorSid -ne [Security.Pri
 $pair.ReadTicks=100000000
 $pair.WriteTicks=105000000
 if($method.Invoke($observer,@($pair.PSObject.BaseObject)).Account){throw 'The reused PID supplied a newer process identity'}
+$writers=[UsbRustObserver].GetField('writers',$flags)
+$writers.SetValue($observer,[Activator]::CreateInstance($writers.FieldType))
+$remember=[UsbRustObserver].GetMethod('RememberWriter',$flags)
+$child=Start-Process "$env:SystemRoot\System32\ping.exe" -ArgumentList '-n 3 127.0.0.1' -WindowStyle Hidden -PassThru
+try{
+ $pair.ProcessId=$child.Id
+ $pair.ReadTicks=[DateTime]::UtcNow.Ticks
+ $pair.WriteTicks=$pair.ReadTicks
+ $remember.Invoke($observer,[object[]]@([int]$pair.ProcessId,[long]$pair.WriteTicks))
+ if(!$child.WaitForExit(8000)){throw 'Test process did not exit'}
+ $captured=$method.Invoke($observer,@($pair.PSObject.BaseObject))
+ if($captured.AccountSource -ne 'processToken' -or $captured.ActorSid -ne [Security.Principal.WindowsIdentity]::GetCurrent().User.Value){
+  throw 'The writer identity must survive process exit'
+ }
+}finally{$child.Dispose()}
 'PASS: unrelated evidence, matched write, conflicting accounts'
 

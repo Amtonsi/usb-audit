@@ -15,6 +15,7 @@ $source=@(
     'rust/setup/ReportFile.cs'
     'rust/Manage-Service.ps1'
     'rust/Installed-Releases.json'
+    'rust/examples/denial-kes-ru.json'
     'tools/Uninstall-UsbAudit.ps1'
     'rust/Inventory.ps1'
     'rust/TraceBridge.ps1'

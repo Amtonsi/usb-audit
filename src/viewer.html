@@ -181,7 +181,7 @@ function groupChanges(s){
             previous.count++;previous.time=e.time;
             linkCopies(previous,e);
         }else{
-            const group={time:e.time,first:e.time,dayEnd:dayEnd(e.time),account:e.account,actorSid:e.actorSid,
+            const group={time:e.time,first:e.time,dayEnd:dayEnd(e.time),account:e.account,actorSid:e.actorSid,accountSource:e.accountSource,
                 path:e.path,process:e.process,action:e.change,count:1};
             linkCopies(group,e);
             groups.push(group);latest.set(key,group);
@@ -189,23 +189,29 @@ function groupChanges(s){
     }
     // Скрываем повтор строки аудита только при одном подходящем уведомлении
     // с тем же путём в этом сеансе. Автор остаётся связан с записью Security.
+    const renameNotifications=new Map();
+    for(const group of groups){
+        if(group.volumeChange!=='renamed' || !group.oldPath)continue;
+        const key=fileKey(group.oldPath);
+        if(!renameNotifications.has(key))renameNotifications.set(key,[]);
+        renameNotifications.get(key).push(group);
+    }
     const visible=groups.filter(g=>{
         if(g.volumeChange)return true;
-        const list=notifications.get(fileKey(g.path));
-        if(!list)return true;
         const matchesWrite=g.action==='Запись данных', matchesDelete=g.action==='Использование права удаления';
         if(!matchesWrite && !matchesDelete)return true;
-        let low=0, high=list.length;
-        while(low<high){const mid=Math.floor((low+high)/2);if(list[mid].time<g.first-2000)low=mid+1;else high=mid}
-        let match;
-        for(let j=low;j<list.length && list[j].first<=g.time+2000;j++){
-            const n=list[j];
-            if(n.dayEnd!==g.dayEnd)continue;
-            if(matchesWrite ? !['created','changed'].includes(n.volumeChange) : n.volumeChange!=='deleted')continue;
-            if(match)return true;
-            match=n;
+        const key=fileKey(g.path);
+        const list=(notifications.get(key)||[]).concat(matchesDelete?(renameNotifications.get(key)||[]):[]);
+        let match, distance=Infinity, tied=false;
+        for(const n of list){
+            if(n.dayEnd!==g.dayEnd || n.time<g.first-1000 || n.first>g.time+(n.volumeChange==='renamed'?10000:6000))continue;
+            if(matchesWrite ? !['created','changed'].includes(n.volumeChange) :
+                n.volumeChange!=='deleted' && !(n.volumeChange==='renamed' && fileKey(n.oldPath)===key))continue;
+            const delta=Math.max(n.first-g.time,g.first-n.time,0);
+            if(delta<distance){match=n;distance=delta;tied=false;}
+            else if(delta===distance && n!==match)tied=true;
         }
-        if(!match)return true;
+        if(!match || tied)return true;
         if(!match.accesses)match.accesses=[];
         match.accesses.push(g);match.count+=g.count;
         if(g.toUsb){
@@ -250,12 +256,20 @@ function groupChanges(s){
     // обращения Windows, только если все доступные подтверждения согласуются.
     for(const row of visible){
         if(!row.volumeChange)continue;
-        const evidence=(row.accesses || []).slice();
+        const evidence=(row.accesses || []).filter(access=>access.accountSource!=='processToken');
         for(const transfer of row.toUsb || []){
             if(['write','readWrite'].includes(transfer.accountAccess) &&
                 Array.isArray(transfer.accountRecordIds) && transfer.accountRecordIds.length)evidence.push(transfer);
         }
-        if(!evidence.length || evidence.some(e=>!e.account))continue;
+        if(!evidence.length){
+            const owners=[...(row.accesses || []),...(row.toUsb || [])].filter(t=>t.accountSource==='processToken' && t.account && t.actorSid);
+            if(owners.length && new Set(owners.map(t=>t.actorSid)).size===1){
+                row.account=owners[0].account;
+                row.accountSource='processToken';
+            }
+            continue;
+        }
+        if(evidence.some(e=>!e.account))continue;
         const accounts=new Set(evidence.map(e=>norm(e.account)));
         const sids=new Set(evidence.map(e=>norm(e.actorSid)).filter(Boolean));
         if(accounts.size===1 && sids.size<=1)row.account=evidence[0].account;
@@ -264,7 +278,7 @@ function groupChanges(s){
     // Также часть исходных событий может попасть в соседний архив.
     for(const t of s.transfers){
         if(t.direction==='toUsb' && !shown.has(t))
-            visible.push({time:t.time,path:t.destination,account:t.evidence==='observedMatchingContent' || t.accountAccess==='read' || t.accountSource==='processToken'?'':t.account,
+            visible.push({time:t.time,path:t.destination,account:t.evidence==='observedMatchingContent' || t.accountAccess==='read'?'':t.account,accountSource:t.accountSource,
                 process:t.evidence==='observedMatchingContent'?'':t.process,toUsb:new Set([t])});
     }
     return visible.sort((a,b)=>b.time-a.time);
@@ -347,7 +361,7 @@ function addRecord(record){
                 'Перемещено в корзину' : volumeActions.get(volumeChange);
             change=action;
         }
-        const e={time:ms,account:str(record.account),actorSid:str(record.actorSid),action,path:str(record.path),process:str(record.process),change,volumeChange,oldPath};
+        const e={time:ms,account:str(record.account),actorSid:str(record.actorSid),accountSource:str(record.accountSource),action,path:str(record.path),process:str(record.process),change,volumeChange,oldPath};
         e.uid=record.uid;e.windowsEvent=record.windowsEvent;
         if(record.recordId!=null && record.logEpoch)e.eventKey=JSON.stringify([record.logEpoch,record.recordId]);
         s.items.push(e); totalFiles++;
@@ -444,6 +458,8 @@ for(const s of sessions.values()){
     // Уведомление об изменении не подтверждает, что доступ к носителю разрешён.
     s.lastFileAccess=timeOr(s.items.find(item=>!item.volumeChange),-Infinity);
     s.transfers.sort((a,b)=>b.time-a.time);
+    const confirmedCommands=new Set(s.transfers.map(transfer=>transfer.commandUid).filter(Boolean));
+    s.commands=s.commands.filter(command=>!confirmedCommands.has(command.uid));
     s.commands.sort((a,b)=>b.time-a.time);
     if(s.denials.length)s.denials.sort((a,b)=>a.time-b.time);
     s.changes=groupChanges(s);totalChanges+=s.changes.length;
@@ -607,6 +623,7 @@ function drawSessions(){
         if(s.denials.length){
             const details=el('details'), title=state(s)==='denied'?'Основание':stateNames.denied;
             details.append(el('summary',title+' ('+nf.format(s.denials.length)+')'));
+            details.addEventListener('click',event=>event.stopPropagation());
             for(const e of s.denials)details.append(el('div',formatTime(e.time)+' · '+e.basis,'small'));
             st.append(details);
         }
@@ -722,7 +739,9 @@ function drawFiles(){
     const hits=entries.filter(e=>visibleEvent(e,v));
     const body=$('files').tBodies[0];body.textContent='';
     for(const e of paged(hits,'file')){
-        const tr=el('tr');cell(tr,formatTime(e.time),'time');cell(tr,e.account||'Не определена');
+        const tr=el('tr');cell(tr,formatTime(e.time),'time');
+        const who=cell(tr,e.account||'Не определена');
+        if(e.account && e.accountSource==='processToken')who.append(el('div','Владелец процесса','small'));
         const action=cell(tr,e.toUsb?'':e.action||'—');
         for(const t of e.toUsb||[]){
             const local=t.localPath,slash=local.lastIndexOf('\\');
@@ -737,8 +756,8 @@ function drawFiles(){
         if(e.windowsEvent)action.append(el('div',[e.windowsEvent.channel,'Event ID '+e.windowsEvent.eventId,'Record ID '+e.windowsEvent.recordId].join(' · '),'small'));
         if(e.volumeChange)action.append(el('div','Уведомление файловой системы','small'));
         if(e.accesses){
-            const details=el('details');details.append(el('summary','Windows Security'));
-            for(const a of e.accesses)details.append(el('div',[formatTime(a.time),a.action,a.account,a.process].filter(Boolean).join(' · '),'small'));
+            const details=el('details');details.append(el('summary',e.accesses.some(a=>a.accountSource==='processToken')?'События Windows':'Windows Security'));
+            for(const a of e.accesses)details.append(el('div',[formatTime(a.time),a.action,a.account,a.accountSource==='processToken'?'Владелец процесса по ETW':'',a.process].filter(Boolean).join(' · '),'small'));
             action.append(details);
         }
         if(e.count>1)action.append(el('div','Обращений: '+nf.format(e.count),'small'));

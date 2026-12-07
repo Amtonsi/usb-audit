@@ -38,6 +38,11 @@ try{
         check(history.cells[2].textContent.includes('Доступ к СНИ запрещён') &&
               history.cells[0].textContent.includes('Время регистрации запрета') &&
               history.cells[2].querySelectorAll('details div').length===1,'Статус, время и устранение повтора');
+        const reason=history.cells[2].querySelector('details');
+        reason.querySelector('summary').click();
+        check(reason.isConnected && reason.open,'Denial details expand without rebuilding the session row');
+        reason.querySelector('summary').click();
+        check(reason.isConnected && !reason.open,'Denial details collapse again');
         check($('serial').textContent==='S-42' && $('device-id').textContent==='DENIED-ID','ID и серийный номер');
         find('PARTIAL-ARCHIVE');
         check(rows('sessions')===1 && $('sessions').tBodies[0].textContent.includes('Время регистрации запрета'),
@@ -113,6 +118,14 @@ try{
         check(created && created.textContent.includes('writer.exe') && created.textContent.includes('C:\\Работа\\Сметы') &&
             created.cells[3].textContent.includes('E:\\документ.txt'),'Исходная папка в строке создания по ID записи Windows');
         check(created.cells[1].textContent==='writer','Запись Windows определяет УЗ строки создания');
+        const auditTime=Date.parse('2026-11-24T08:01:00Z');
+        const notification={time:auditTime+4200,volumeChange:'created',change:'Создано на носителе',action:'Создано на носителе',path:'E:\\qa.txt'};
+        const etw={time:auditTime,change:'Запись данных',path:'\\Device\\HarddiskVolume55\\qa.txt',account:'LAB\\writer',actorSid:'S-1-5-21-1',accountSource:'processToken'};
+        const qaSession={volumes:[{letter:'E:',paths:['\\Device\\HarddiskVolume55']}],roots:new Set(),transfers:[],items:[notification,etw]};
+        const withOwner=groupChanges(qaSession);
+        check(withOwner.length===1 && withOwner[0].account===etw.account && withOwner[0].accountSource==='processToken','ETW owner on merged write with delayed notification');
+        qaSession.items.push({...etw,account:'LAB\\operator',actorSid:'S-1-5-21-2',accountSource:'',process:'explorer.exe'});
+        check(groupChanges(qaSession)[0].account==='LAB\\operator','Security write takes priority over process owner');
         const probable=ops.find(row=>row.textContent.includes('Вероятное копирование на USB') && row.textContent.includes('C:\\План'));
         check(probable && probable.textContent.includes('C:\\План') && !probable.textContent.includes('SHA-256'),'Запись без хеша помечена вероятной');
         check(ops.filter(row=>row.textContent.includes('C:\\Черновики')).length===1,'Повторное создание с другим источником по UID');

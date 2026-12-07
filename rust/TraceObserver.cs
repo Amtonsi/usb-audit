@@ -10,8 +10,8 @@ public sealed class UsbRustObserver : IDisposable {
     readonly UsbAuditShellQueue shell = new UsbAuditShellQueue();
     readonly UsbAuditKernelTrace trace;
     public UsbRustObserver(string[] usb, string[] local, int ignorePid) {
-        inbound = new UsbAuditTransferMatcher(usb,local,ignorePid);
-        outbound = new UsbAuditTransferMatcher(local,usb,ignorePid);
+        inbound = new UsbAuditTransferMatcher(usb,local,ignorePid,ObserveUsbWrite);
+        outbound = new UsbAuditTransferMatcher(local,usb,ignorePid,(pid,ticks,path)=>RememberWriter(pid,ticks));
         shell.UpdateRoots(usb,local);
         trace = new UsbAuditKernelTrace("LocalUsbAuditRustFileTrace",
             (id,pid,t,obj,key,path,bytes) => {
@@ -48,6 +48,12 @@ public sealed class UsbRustObserver : IDisposable {
     public bool TakeLoss(){return inbound.TakeLoss() | outbound.TakeLoss();}
     public bool TakeShellLoss(){return shell.TakeLoss();}
     public UsbAuditShellOperation[] DrainShell(){return shell.Drain();}
+    public Observation ShellIdentity(int pid,long ticks){
+        var result=new Observation();
+        var owner=ReadProcessOwner(pid,ticks,ticks);
+        if(owner!=null)SetOwner(result,owner);
+        return result;
+    }
     public Observation[] Drain(){
         var now=DateTime.UtcNow.Ticks;
         return inbound.Drain(now).Concat(outbound.Drain(now)).Select(WithAuditIdentity).ToArray();
@@ -64,7 +70,7 @@ public sealed class UsbRustObserver : IDisposable {
             MatchesAccess(e,pair.SourceNt,pair.ReadTicks,1,pair.SecurityReadId) ||
             MatchesAccess(e,pair.DestinationNt,pair.WriteTicks,6,pair.SecurityWriteId))).ToArray();
         if(candidates.Length==0){
-            ResolveProcessOwner(result);
+            if(!ApplyRememberedOwner(result))ResolveProcessOwner(result);
             return result;
         }
         if(candidates.Any(e=>String.IsNullOrWhiteSpace(e.ActorSid) ||
@@ -89,25 +95,89 @@ public sealed class UsbRustObserver : IDisposable {
     [DllImport("kernel32.dll")]
     static extern bool CloseHandle(IntPtr handle);
 
+    sealed class ProcessOwner {
+        public string Sid;
+        public long Creation, Observed;
+    }
+    public sealed class FileWrite {
+        public int ProcessId;
+        public long Ticks;
+        public string Path, Sid;
+    }
+    readonly Dictionary<Tuple<int,string>,FileWrite> usbWrites=new Dictionary<Tuple<int,string>,FileWrite>();
+    void ObserveUsbWrite(int pid,long ticks,string path){
+        lock(usbWrites){
+            var key=Tuple.Create(pid,path);
+            FileWrite previous;
+            if(usbWrites.TryGetValue(key,out previous))return; // Coalesce repeated writes within the polling batch.
+            if(usbWrites.Count>=512)return;
+            var owner=ReadProcessOwner(pid,ticks,ticks);
+            if(owner==null)return;
+            lock(writers){
+                if(writers.ContainsKey(pid) || writers.Count<1024)writers[pid]=owner;
+            }
+            usbWrites[key]=new FileWrite {ProcessId=pid,Ticks=ticks,Path=path,Sid=owner.Sid};
+        }
+    }
+    public FileWrite[] DrainUsbWrites(){
+        lock(usbWrites){
+            var entries=usbWrites.Values.ToArray();
+            usbWrites.Clear();
+            return entries;
+        }
+    }
+    readonly Dictionary<int,ProcessOwner> writers=new Dictionary<int,ProcessOwner>();
+    void RememberWriter(int pid,long ticks){
+        lock(writers){
+            ProcessOwner prior;
+            if(writers.TryGetValue(pid,out prior) && ticks>=prior.Observed &&
+                ticks-prior.Observed<TimeSpan.TicksPerSecond)return;
+            if(writers.Count>=1024 && !writers.ContainsKey(pid))
+                foreach(var expired in writers.Where(e=>ticks-e.Value.Observed>TimeSpan.TicksPerMinute).Select(e=>e.Key).ToArray())writers.Remove(expired);
+            if(writers.Count>=1024 && !writers.ContainsKey(pid))return;
+            var owner=ReadProcessOwner(pid,ticks,ticks);
+            if(owner!=null)writers[pid]=owner;
+        }
+    }
+    bool ApplyRememberedOwner(Observation result){
+        var pair=result.Pair;
+        ProcessOwner owner;
+        if(writers==null)return false;
+        lock(writers){
+            if(!writers.TryGetValue(pair.ProcessId,out owner) ||
+                Math.Min(pair.ReadTicks,pair.WriteTicks)<owner.Creation ||
+                Math.Max(pair.ReadTicks,pair.WriteTicks)>owner.Observed)return false;
+        }
+        SetOwner(result,owner);
+        return true;
+    }
+    static void SetOwner(Observation result,ProcessOwner owner){
+        var sid=new SecurityIdentifier(owner.Sid);
+        result.ActorSid=owner.Sid;
+        try {result.Account=sid.Translate(typeof(NTAccount)).Value;}
+        catch(IdentityNotMappedException){result.Account=owner.Sid;}
+        result.AccountSource="processToken";
+    }
     static void ResolveProcessOwner(Observation result){
         var pair=result.Pair;
-        var process=OpenProcess(0x1000,false,pair.ProcessId); // PROCESS_QUERY_LIMITED_INFORMATION
-        if(process==IntPtr.Zero)return;
+        var owner=ReadProcessOwner(pair.ProcessId,Math.Min(pair.ReadTicks,pair.WriteTicks),Math.Max(pair.ReadTicks,pair.WriteTicks));
+        if(owner!=null)SetOwner(result,owner);
+    }
+    static ProcessOwner ReadProcessOwner(int pid,long earliest,long latest){
+        var process=OpenProcess(0x1000,false,pid); // PROCESS_QUERY_LIMITED_INFORMATION
+        if(process==IntPtr.Zero)return null;
         try {
             long creation, exit, kernel, user;
             // Check the creation time and read the token through the same handle.
             if(!GetProcessTimes(process,out creation,out exit,out kernel,out user) ||
-                creation<=0 || DateTime.FromFileTimeUtc(creation).Ticks>Math.Min(pair.ReadTicks,pair.WriteTicks) ||
-                (exit>0 && DateTime.FromFileTimeUtc(exit).Ticks<Math.Max(pair.ReadTicks,pair.WriteTicks)))return;
+                creation<=0 || DateTime.FromFileTimeUtc(creation).Ticks>earliest ||
+                (exit>0 && DateTime.FromFileTimeUtc(exit).Ticks<latest))return null;
             IntPtr token;
-            if(!OpenProcessToken(process,0x0008,out token))return; // TOKEN_QUERY
+            if(!OpenProcessToken(process,0x0008,out token))return null; // TOKEN_QUERY
             try {
                 using(var identity=new WindowsIdentity(token)){
-                    if(identity.User==null)return;
-                    result.ActorSid=identity.User.Value;
-                    try {result.Account=identity.Name;}
-                    catch(IdentityNotMappedException){result.Account=result.ActorSid;}
-                    result.AccountSource="processToken";
+                    if(identity.User==null)return null;
+                    return new ProcessOwner {Sid=identity.User.Value,Creation=DateTime.FromFileTimeUtc(creation).Ticks,Observed=latest};
                 }
             } finally {CloseHandle(token);}
         } finally {CloseHandle(process);}

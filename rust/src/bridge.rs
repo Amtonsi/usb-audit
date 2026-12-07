@@ -19,11 +19,22 @@ pub struct Frame {
     pub devices: Vec<Device>,
     #[serde(default)]
     trace: Vec<Trace>,
+    #[serde(default, rename = "fileWrites")]
+    file_writes: Vec<FileWrite>,
     #[serde(default)]
     fixed: BTreeMap<String, String>,
     #[serde(default)]
     pub warning: String,
     error: Option<String>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FileWrite {
+    path: String,
+    time: DateTime<Utc>,
+    pid: i64,
+    actor_sid: String,
+    account: String,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -46,6 +57,7 @@ struct Trace {
     account_records: Option<Vec<i64>>,
     account_access: Option<String>,
     account_source: Option<String>,
+    file_size: Option<i64>,
 }
 fn mounted(path: &str, aliases: impl Iterator<Item = (String, String)>) -> Option<String> {
     let input = path.to_ascii_lowercase();
@@ -65,6 +77,16 @@ fn mounted(path: &str, aliases: impl Iterator<Item = (String, String)>) -> Optio
         .map(|(_, name)| name)
 }
 impl Frame {
+    pub fn file_writes(&self, state: &State) -> Vec<Value> {
+        self.file_writes.iter().filter_map(|event| {
+            let owner = state.owner(&event.path, event.time)?;
+            Some(json!({"type":"file","uid":uuid::Uuid::new_v4().to_string(),
+                "session":owner.id,"deviceId":owner.device.device_id,"time":event.time,
+                "path":event.path,"processId":event.pid,"account":event.account,"actorSid":event.actor_sid,
+                "source":"kernelFileEtw","accountSource":"processToken","accessMask":"0x2",
+                "action":"Запись данных (ETW)"}))
+        }).collect()
+    }
     pub fn transfers(&self, s: &State) -> Vec<Value> {
         self.trace.iter().filter_map(|e|{
             let src=s.owner(&e.from,e.read_time.unwrap_or(e.time));
@@ -85,12 +107,89 @@ impl Frame {
             Some(json!({"type":if shell{"shellCommand"}else{"transfer"},"uid":uuid::Uuid::new_v4().to_string(),
                 "session":owner.id,"deviceId":owner.device.device_id,"time":e.time,"direction":direction,"localPath":local,
                 "sourcePath":source,"destination":target,"path":usb,"processId":e.pid,"operation":e.operation,
-                "account":e.account,"actorSid":e.actor_sid,"accountRecordIds":e.account_records,"accountAccess":e.account_access,"accountSource":e.account_source,
+                "account":e.account,"actorSid":e.actor_sid,"accountRecordIds":e.account_records,"accountAccess":e.account_access,"accountSource":e.account_source,"sourceBytes":e.file_size,
                 "source":if shell{"Shell-Core ETW 18905"}else if e.security_read_id>0 {"auditedReadPairedWrite"}else if e.security_write_id>0 && !e.kernel_write {"kernelReadSecurityWrite"}else{"kernelFileEtw"},
                 "evidence":if shell{"shellOutcomeUnknown"}else if e.security_read_id>0 {"pairedAccess"}else{"pairedKernelAccess"},"sourceRecordId":(e.security_read_id>0).then_some(e.security_read_id),"logEpoch":s.epoch,"destinationRecordId":(e.security_write_id>0).then_some(e.security_write_id),"windowsEvent":if e.security_read_id>0 || e.security_write_id>0 {Some(json!({"channel":"Security","provider":"Microsoft-Windows-Security-Auditing","eventId":4663,"recordId":e.security_read_id.max(e.security_write_id),"epoch":s.epoch}))}else{None}}))
         }).collect()
     }
 }
+// Shell logs the paths of empty-file copies, but there is no data I/O to pair.
+#[derive(Default)]
+pub struct EmptyShellCopies {
+    commands: Vec<EmptyCopy>,
+    created: Vec<CreatedPath>,
+}
+struct EmptyCopy {
+    row: Value,
+    time: DateTime<Utc>,
+    key: (String, String),
+    checked: bool,
+}
+struct CreatedPath {
+    time: DateTime<Utc>,
+    key: (String, String),
+    uid: Value,
+}
+impl EmptyShellCopies {
+    pub fn observe(&mut self, rows: &[Value], now: DateTime<Utc>) -> Vec<Value> {
+        let window = chrono::Duration::seconds(6);
+        self.commands.retain(|row| now - row.time <= window * 3);
+        self.created.retain(|row| now - row.time <= window * 3);
+        for row in rows {
+            let path = match row["type"].as_str() {
+                Some("shellCommand") if row["direction"] == "toUsb" =>
+                    row["destination"].as_str(),
+                Some("file") if row["source"] == "volumeWatcher" && row["change"] == "created" =>
+                    row["path"].as_str(),
+                _ => continue,
+            };
+            let (Some(path), Some(session), Some(time)) = (
+                path, row["session"].as_str(),
+                row["time"].as_str().and_then(|time| time.parse::<DateTime<Utc>>().ok()),
+            ) else { continue };
+            let key = (session.to_owned(), path.to_lowercase());
+            if row["type"] == "shellCommand" {
+                self.commands.push(EmptyCopy {row: row.clone(), time, key, checked: false});
+            } else {
+                self.created.push(CreatedPath {time, key, uid: row["uid"].clone()});
+            }
+        }
+        if self.commands.len() + self.created.len() > 1024 {
+            self.commands.clear();
+            self.created.clear();
+            return Vec::new();
+        }
+        let mut transfers = Vec::new();
+        for i in 0..self.commands.len() {
+            let command = &self.commands[i];
+            if command.checked || now - command.time < window * 2
+                || command.row["operation"] != "copy" || command.row["sourceBytes"].as_i64() != Some(0)
+            {
+                continue;
+            }
+            let mut matches = self.created.iter().filter(|edge|
+                edge.key == command.key && edge.time >= command.time && edge.time - command.time <= window);
+            let Some(edge) = matches.next() else { self.commands[i].checked = true; continue };
+            let ambiguous = matches.next().is_some() || self.commands.iter().enumerate().any(|(j, other)|
+                j != i && other.key == edge.key && edge.time >= other.time && edge.time - other.time <= window);
+            if !ambiguous {
+                let mut transfer = command.row.clone();
+                transfer["type"] = json!("transfer");
+                transfer["uid"] = json!(uuid::Uuid::new_v4().to_string());
+                transfer["commandUid"] = command.row["uid"].clone();
+                transfer["source"] = json!("shellFileOperation");
+                transfer["evidence"] = json!("shellDestinationObserved");
+                transfer["shellEventId"] = json!(18905);
+                transfer["destinationEventUid"] = edge.uid.clone();
+                transfer["destinationChange"] = json!("Created");
+                transfers.push(transfer);
+            }
+            self.commands[i].checked = true;
+        }
+        transfers
+    }
+}
+
 pub struct Bridge {
     child: Child,
     receiver: mpsc::Receiver<std::io::Result<String>>,
@@ -185,5 +284,34 @@ impl Drop for Bridge {
         }
         let _ = self.child.kill();
         let _ = self.child.wait();
+    }
+}
+
+#[cfg(test)]
+mod empty_copy_tests {
+    use super::*;
+
+    #[test]
+    fn joins_empty_copy_to_one_creation_without_guessing_among_commands() {
+        let time: DateTime<Utc> = "2026-12-07T04:24:54Z".parse().unwrap();
+        let command = json!({"uid":"command","type":"shellCommand","direction":"toUsb","operation":"copy",
+            "session":"usb","time":time,"destination":"F:\\empty.txt","sourceBytes":0,
+            "account":"LAB\\viewer","accountSource":"processToken"});
+        let edge = json!({"uid":"created","type":"file","source":"volumeWatcher","change":"created",
+            "session":"usb","time":time + chrono::Duration::seconds(4),"path":"f:\\empty.txt"});
+        let now = time + chrono::Duration::seconds(12);
+        let mut matcher = EmptyShellCopies::default();
+        assert!(matcher.observe(&[command.clone()], time).is_empty());
+        let rows = matcher.observe(&[edge.clone()], now);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["destinationEventUid"], "created");
+        assert_eq!(rows[0]["commandUid"], "command");
+        assert_eq!(rows[0]["accountSource"], "processToken");
+        assert!(matcher.observe(&[], now).is_empty());
+
+        let mut second = command.clone();
+        second["uid"] = json!("another-command");
+        second["sourceBytes"] = json!(256);
+        assert!(EmptyShellCopies::default().observe(&[command, second, edge], now).is_empty());
     }
 }

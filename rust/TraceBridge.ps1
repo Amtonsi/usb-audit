@@ -13,6 +13,7 @@ try {
             $usb=[string[]]@($devices | ForEach-Object {$_.volumes} | ForEach-Object {$_.paths} |
                 Where-Object {$_ -match '^\\Device\\HarddiskVolume\d+$'} | Sort-Object -Unique)
             $observations=@()
+            $fileWrites=@()
             $warning=''
             try {
                 if($trace) {
@@ -29,7 +30,9 @@ try {
                     }
                     $observations=@(
                         foreach ($o in $trace.DrainShell()) {
+                            $identity=$trace.ShellIdentity($o.ProcessId,$o.Ticks)
                             [pscustomobject]@{kind='shell';operation=$o.Operation;from=$o.SourceNt;to=$o.DestinationNt
+                                fileSize=$o.FileSize;account=$identity.Account;actorSid=$identity.ActorSid;accountSource=$identity.AccountSource
                                 time=[datetime]::new($o.Ticks,[DateTimeKind]::Utc).ToString('o');pid=$o.ProcessId}
                         }
                         foreach ($o in $trace.Drain()) {
@@ -39,6 +42,12 @@ try {
                                 securityReadId=$o.Pair.SecurityReadId;securityWriteId=$o.Pair.SecurityWriteId;kernelWrite=$o.Pair.HasKernelWrite;readTime=[datetime]::new($o.Pair.ReadTicks,[DateTimeKind]::Utc).ToString('o');pid=$o.Pair.ProcessId}
                         }
                     )
+                    $fileWrites=@(foreach($event in $trace.DrainUsbWrites()){
+                        $account=$event.Sid
+                        try {$account=([Security.Principal.SecurityIdentifier]$event.Sid).Translate([Security.Principal.NTAccount]).Value} catch [Security.Principal.IdentityNotMappedException] {}
+                        [pscustomobject]@{path=$event.Path;pid=$event.ProcessId;actorSid=$event.Sid;account=$account
+                            time=[datetime]::new($event.Ticks,[DateTimeKind]::Utc).ToString('o')}
+                    })
                     if ($trace.TakeLoss() -or $trace.TakeShellLoss()) { $warning='ETW reported lost file events.' }
                 }
                 if ($usb.Count) {
@@ -65,7 +74,7 @@ try {
             $message=if($warning -and $warning -ne $lastWarning){$warning}else{''}
             $lastWarning=$warning
             if($trace -and [datetime]::UtcNow -ge $nextCounters){$nextCounters=[datetime]::UtcNow.AddSeconds(30);[IO.File]::WriteAllText((Join-Path $PSScriptRoot 'trace-counters.txt'),$trace.Counters())}
-            $frame=@{devices=$devices;trace=$observations;fixed=$fixed;warning=$message}
+            $frame=@{devices=$devices;trace=$observations;fileWrites=$fileWrites;fixed=$fixed;warning=$message}
         } catch { $frame=@{error=$_.Exception.GetBaseException().Message} }
         [Console]::WriteLine((ConvertTo-Json -InputObject $frame -Depth 8 -Compress))
     }
