@@ -50,7 +50,4 @@ flowchart LR
 
 На ВМ Windows 10 x64 Test USB с физической Samsung проверили файловые действия и копирование в обе стороны. Отдельно воспроизвели копирование пустого файла и сверили отказ KES с исходными событиями Windows. [Протоколы UA-25, UA-26 и UA-27](docs/USB-Audit-Rust-Guide.html#UA-25)
 
-- [Мониторинг рабочих мест в Wazuh](https://github.com/Amtonsi/siem-lab)
-- [Сетевые события Cisco ASAv в EVE-NG](https://github.com/Amtonsi/cisco-asav-lab)
-
 Автор — Амаль А. (Amtonsi). [Профиль автора](https://github.com/Amtonsi) · [Лицензия MIT](LICENSE)
